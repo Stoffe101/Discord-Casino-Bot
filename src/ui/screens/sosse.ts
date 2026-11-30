@@ -14,34 +14,57 @@ export function sosseDuration(minutes: number): string {
   return minutes % 60 === 0 ? plural(minutes / 60, 'hour') : plural(minutes, 'minute');
 }
 
-/** The Broke Boy Buy-in block on the wallet (shown only while the player is eligible for relief). */
+/**
+ * The Broke Boy Buy-in block on the wallet (shown only while the player is eligible for relief).
+ * 'nickname': the server has the real Sosse nickname, and relief comes only with it (no name, no
+ * chips; a player Discord won't let the casino rename is told so on the next screen and gets the
+ * chips without it). 'title': the Sosse option is the casino title only, and optional.
+ */
 export function brokeBoyBlock(amount: number, minutes: number, sosse: 'nickname' | 'title' | null) {
+  if (sosse === 'nickname') {
+    return [
+      text([
+        '### The Broke Boy Buy-in',
+        `Out of chips? The Emerald Relief Fund spots you **${chips(amount)} free chips**, on one condition:`,
+        `${ICONS.sosse} you take them as **Sosse**. Your server nickname becomes **Sosse** for ${sosseDuration(minutes)}, and everyone here will see it. No name, no chips.`,
+      ].join('\n')),
+      row(button({ id: cid('eco', 'sosse'), label: `Claim ${chips(amount)} & become Sosse`, emoji: ICONS.sosse, tone: 'success' })),
+    ];
+  }
   const lines = [
     '### The Broke Boy Buy-in',
     `Out of chips? The Emerald Relief Fund has you covered: **${chips(amount)} free chips**.`,
-    sosse === 'nickname'
-      ? `${ICONS.sosse} **Dare to be Sosse?** Take them as Sosse and your server nickname becomes **Sosse** for ${sosseDuration(minutes)}. Everyone here will see it.`
-      : sosse === 'title' ? `-# Or take them as **Sosse**: a casino title on your profile for ${sosseDuration(minutes)}, just for fun.` : null,
+    sosse === 'title' ? `-# Or take them as **Sosse**: a casino title on your profile for ${sosseDuration(minutes)}, just for fun.` : null,
   ];
   return [
     text(lines.filter(Boolean).join('\n')),
     row(
-      sosse === 'nickname' ? button({ id: cid('eco', 'sosse'), label: `Claim ${chips(amount)} & become Sosse`, emoji: ICONS.sosse, tone: 'success' }) : null,
-      button({ id: cid('eco', 'relief'), label: `Claim ${chips(amount)} chips`, emoji: ICONS.rewards, tone: sosse === 'nickname' ? 'secondary' : 'success' }),
+      button({ id: cid('eco', 'relief'), label: `Claim ${chips(amount)} chips`, emoji: ICONS.rewards, tone: 'success' }),
       sosse === 'title' ? button({ id: cid('eco', 'relief', 'title'), label: 'Claim as Sosse', emoji: ICONS.sosse }) : null,
     ),
   ];
 }
 
-/** Before anything happens: exactly what the Sosse option does, and the choice to say no. */
+/** Why the casino cannot rename this player: then relief is paid without the name. */
+const RENAME_IMPOSSIBLE = new Set(['owner', 'hierarchy', 'permission', 'not_member', 'active', 'disabled']);
+
+/**
+ * Before anything happens: exactly what the Sosse option does. In a server with the real nickname,
+ * relief comes only with it; a player Discord won't let the casino rename gets the chips without it.
+ */
 export function sosseConsentScreen(viewer: Viewer, amount: number, offer: SosseOffer, now: number, note?: string): Screen {
   if (!offer.available) {
     const until = offer.reason === 'active' && offer.until ? ` Your nickname comes back ${discordTime(offer.until)}.` : '';
+    const withoutName = RENAME_IMPOSSIBLE.has(offer.reason);
     return {
       components: [container(COLORS.gold, [
-        text(`## ${ICONS.sosse} The Sosse Challenge\n${SOSSE_UNAVAILABLE_TEXT[offer.reason]}${until}\nYou can still claim your **${chips(amount)} chips** normally.`),
+        text(`## ${ICONS.sosse} The Sosse Challenge\n${note ? `${note}\n` : ''}${SOSSE_UNAVAILABLE_TEXT[offer.reason]}${until}\n${withoutName
+          ? `Since the casino can’t give you the name, your **${chips(amount)} chips** come without it.`
+          : 'Nothing was claimed yet.'}`),
         row(
-          button({ id: cid('eco', 'relief'), label: `Claim ${chips(amount)} chips`, emoji: ICONS.rewards, tone: 'success' }),
+          withoutName
+            ? button({ id: cid('eco', 'relief'), label: `Claim ${chips(amount)} chips`, emoji: ICONS.rewards, tone: 'success' })
+            : button({ id: cid('eco', 'sosse'), label: 'Try again', emoji: ICONS.refresh, tone: 'primary' }),
           button({ id: NAV.wallet, label: 'Back to Wallet', emoji: ICONS.wallet }),
         ),
       ])],
@@ -57,11 +80,11 @@ export function sosseConsentScreen(viewer: Viewer, amount: number, offer: SosseO
         `**You get:** ${chips(amount)} emergency chips, straight to your wallet.`,
         `**The catch:** your **real Discord nickname in this server** becomes **Sosse** for **${duration}**. Everyone here sees it: in chat, in voice channels and in the member list.`,
         `**Afterwards:** it switches back to ${back} by itself, ${duration} after you confirm.`,
+        '**No name, no chips:** in this server, relief is only paid out as Sosse.',
         '-# Only your nickname in this server changes, never your Discord username. If you change your nickname yourself in the meantime, the casino leaves it alone.',
       ].filter(Boolean).join('\n')),
       row(
         button({ id: cid('eco', 'sossego', viewer.userId, offer.minutes, Math.floor(now / 1000)), label: `Claim ${chips(amount)} chips & become Sosse`, emoji: ICONS.sosse, tone: 'success' }),
-        button({ id: cid('eco', 'relief'), label: 'Claim normally' }),
         button({ id: NAV.wallet, label: 'Back to Wallet', emoji: ICONS.wallet }),
       ),
     ])],

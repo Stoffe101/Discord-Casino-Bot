@@ -34,6 +34,10 @@ export interface FakeUser {
   id: string;
   name: string;
   admin: boolean;
+  /** Server nickname (null = none). */
+  nick?: string | null;
+  /** 'high': holds a role above the casino's, so the casino cannot change their nickname. */
+  rank?: 'member' | 'high';
 }
 
 export interface FakeAttachment {
@@ -76,6 +80,8 @@ export interface FakeMessage {
   type: number;
   /** For thread notices: the thread they point at. */
   referenceChannelId: string | null;
+  /** A member's own message (not the bot's); undefined for everything the bot posts. */
+  authorUser?: FakeUser;
 }
 
 export interface FakeChannel {
@@ -133,7 +139,11 @@ const err = (status: number, code: number, message: string, errors?: Json): Resu
 export class FakeDiscord {
   readonly appId = snowflake();
   readonly botUser = { id: this.appId, username: 'Emerald Room', discriminator: '0000', global_name: null, avatar: null, bot: true };
-  readonly guilds = new Map<string, { id: string; name: string }>();
+  readonly guilds = new Map<string, { id: string; name: string; ownerId: string; roles: { casino: string; member: string; high: string } }>();
+  /** False: the casino's roles lack Manage Nicknames (and Administrator). Read when a client attaches. */
+  nicknamePermission = true;
+  /** Every nickname change Discord accepted: [userId, nick]. */
+  readonly nickWrites: Array<[string, string | null]> = [];
   readonly channels = new Map<string, FakeChannel>();
   readonly messages = new Map<string, FakeMessage>();
   readonly users = new Map<string, FakeUser>();
@@ -145,6 +155,8 @@ export class FakeDiscord {
   latencyMs = 0;
   /** When true, keep image bytes and a timeline of every message change (recordings). */
   recording = false;
+  /** Discord's clock relative to the bot host's (interaction ids carry it). -3000: the host is 3 s ahead. */
+  discordClockOffsetMs = 0;
   readonly timeline: TimelineEntry[] = [];
   /** Fault injection: return an error result for matching requests. */
   fault: ((method: string, route: string) => Result | null) | null = null;
@@ -154,8 +166,13 @@ export class FakeDiscord {
 
   addGuild(name: string): string {
     const id = snowflake();
-    this.guilds.set(id, { id, name });
+    this.guilds.set(id, { id, name, ownerId: snowflake(), roles: { member: snowflake(), casino: snowflake(), high: snowflake() } });
     return id;
+  }
+
+  /** Make a user the server owner (Discord never lets a bot rename the owner). */
+  setOwner(guildId: string, user: FakeUser): void {
+    this.guilds.get(guildId)!.ownerId = user.id;
   }
 
   addChannel(guildId: string, name: string): string {
@@ -212,8 +229,22 @@ export class FakeDiscord {
     if (s[0] === 'webhooks') return this.webhook(method, s[2]!, s.slice(3), json, files);
     if (s[0] === 'channels') return this.channelRoute(method, s.slice(1), json, files);
     if (s[0] === 'guilds' && s[2] === 'members' && method === 'GET') {
+      if (s[3] === this.appId) return { status: 200, body: this.botMemberJson(s[1]!) };
       const user = this.users.get(s[3]!);
-      return user ? { status: 200, body: this.memberJson(user) } : err(404, 10007, 'Unknown Member');
+      return user ? { status: 200, body: this.memberJson(user, s[1]) } : err(404, 10007, 'Unknown Member');
+    }
+    if (s[0] === 'guilds' && s[2] === 'members' && s.length === 4 && method === 'PATCH') {
+      // Discord's rules for a bot changing a member's nickname: Manage Nicknames, never the server
+      // owner, and only members whose highest role is below the bot's.
+      const guild = this.guilds.get(s[1]!);
+      const user = this.users.get(s[3]!);
+      if (!guild || !user) return err(404, 10007, 'Unknown Member');
+      const keys = Object.keys(json ?? {});
+      if (keys.length !== 1 || keys[0] !== 'nick') this.problems.push(`member edit with fields ${keys.join(', ')}`);
+      if (!this.nicknamePermission || user.id === guild.ownerId || user.rank === 'high') return err(403, 50013, 'Missing Permissions');
+      user.nick = json.nick === null ? null : String(json.nick);
+      this.nickWrites.push([user.id, user.nick]);
+      return { status: 200, body: this.memberJson(user, guild.id) };
     }
     if (s[0] === 'users' && method === 'GET') {
       const user = this.users.get(s[1]!);
@@ -325,7 +356,7 @@ export class FakeDiscord {
       }
       return { status: 201, body: this.channelJson(thread) };
     }
-    if (s[1] === 'thread-members' && method === 'PUT') return { status: 204 };
+    if (s[1] === 'thread-members' && (method === 'PUT' || method === 'DELETE')) return { status: 204 };
     if (s[1] === 'messages') {
       if (s.length === 2 && method === 'GET') {
         const list = [...this.messages.values()].filter((m) => m.channelId === channel.id && !m.forUser && !m.deleted).reverse().slice(0, 50);
@@ -431,7 +462,7 @@ export class FakeDiscord {
   private base(user: FakeUser, channelId: string, kind: InteractionRecord['kind'], customId: string | null, source: FakeMessage | null) {
     const channel = this.channels.get(channelId);
     if (!channel) throw new Error(`no channel ${channelId}`);
-    const id = snowflake();
+    const id = snowflake(Date.now() + this.discordClockOffsetMs);
     // Real tokens are opaque base64 strings; webhook routes and callbacks both carry them.
     const token = Buffer.from(`interaction:${id}:${randomBytes(24).toString('hex')}`).toString('base64url');
     const rec: InteractionRecord = { id, token, kind, userId: user.id, channelId, customId, createdAt: Date.now(), ackedAt: null, callbacks: [], source, original: null, followUps: [], modal: null, errors: [] };
@@ -580,10 +611,16 @@ export class FakeDiscord {
     return { id: u.id, username: u.name.toLowerCase().replace(/\W+/g, ''), discriminator: '0', global_name: u.name, avatar: null, bot: false };
   }
 
-  memberJson(u: FakeUser): Json {
+  memberJson(u: FakeUser, guildId?: string): Json {
     // ManageGuild (1 << 5) marks casino admins; everyone gets the usual member permissions.
     const base = 1n << 10n | 1n << 11n | 1n << 15n | 1n << 16n;
-    return { user: this.userJson(u), nick: null, avatar: null, roles: [], joined_at: new Date(0).toISOString(), deaf: false, mute: false, flags: 0, pending: false, permissions: String(u.admin ? base | (1n << 5n) : base) };
+    const roles = guildId && this.guilds.get(guildId) ? [this.guilds.get(guildId)!.roles[u.rank === 'high' ? 'high' : 'member']] : [];
+    return { user: this.userJson(u), nick: u.nick ?? null, avatar: null, roles, joined_at: new Date(0).toISOString(), deaf: false, mute: false, flags: 0, pending: false, permissions: String(u.admin ? base | (1n << 5n) : base) };
+  }
+
+  botMemberJson(guildId: string): Json {
+    const roles = this.guilds.get(guildId) ? [this.guilds.get(guildId)!.roles.casino] : [];
+    return { user: this.botUser, nick: null, avatar: null, roles, joined_at: new Date(0).toISOString(), deaf: false, mute: false, flags: 0, pending: false };
   }
 
   private resolved(users: FakeUser[]): Json {
@@ -616,12 +653,18 @@ export class FakeDiscord {
       id: g.id,
       name: g.name,
       icon: null,
-      owner_id: snowflake(),
-      // Administrator on @everyone keeps permission checks simple for the bot member.
-      roles: [{ id: g.id, name: '@everyone', permissions: '8', position: 0, color: 0, hoist: false, managed: false, mentionable: false, flags: 0 }],
+      owner_id: g.ownerId,
+      // Administrator on @everyone keeps permission checks simple for the bot member. Without
+      // nicknamePermission: everything except Administrator and Manage Nicknames (1 << 27).
+      roles: [
+        { id: g.id, name: '@everyone', permissions: this.nicknamePermission ? '8' : String(((1n << 51n) - 1n) & ~8n & ~(1n << 27n)), position: 0, color: 0, hoist: false, managed: false, mentionable: false, flags: 0 },
+        { id: g.roles.member, name: 'Member', permissions: '0', position: 1, color: 0, hoist: false, managed: false, mentionable: false, flags: 0 },
+        { id: g.roles.casino, name: 'Emerald Room', permissions: '0', position: 2, color: 0, hoist: false, managed: true, mentionable: false, flags: 0, tags: { bot_id: this.appId } },
+        { id: g.roles.high, name: 'Moderator', permissions: '0', position: 3, color: 0, hoist: false, managed: false, mentionable: false, flags: 0 },
+      ],
       channels: [...this.channels.values()].filter((c) => c.guildId === g.id && c.type === 0).map((c) => this.channelJson(c)),
       threads: [],
-      members: [{ user: this.botUser, roles: [], joined_at: new Date(0).toISOString(), deaf: false, mute: false, flags: 0 }],
+      members: [{ user: this.botUser, roles: [g.roles.casino], joined_at: new Date(0).toISOString(), deaf: false, mute: false, flags: 0 }],
       member_count: 2,
       features: [],
       emojis: [],
@@ -639,12 +682,23 @@ export class FakeDiscord {
     };
   }
 
+  /** A member writes in a channel (for tests that must prove their messages are never touched). */
+  postAsUser(user: FakeUser, channelId: string, content: string): FakeMessage {
+    const channel = this.channels.get(channelId)!;
+    const message: FakeMessage = {
+      id: snowflake(), channelId, guildId: channel.guildId, flags: 0, content, components: [], attachments: [],
+      forUser: null, edits: 0, deleted: false, loading: false, type: 0, referenceChannelId: null, authorUser: user,
+    };
+    this.messages.set(message.id, message);
+    return message;
+  }
+
   messageJson(m: FakeMessage): Json {
     return {
       id: m.id,
       channel_id: m.channelId,
       guild_id: m.guildId,
-      author: this.botUser,
+      author: m.authorUser ? this.userJson(m.authorUser) : this.botUser,
       content: m.content,
       timestamp: new Date().toISOString(),
       edited_timestamp: m.edits ? new Date().toISOString() : null,

@@ -1,9 +1,11 @@
 # The Emerald Room — a multiplayer Discord casino
 
+**v1.0.0** · [Release notes](docs/RELEASE_NOTES_v1.0.0.md) · [Running it in production](docs/OPERATIONS.md)
+
 A premium, button-driven casino for **private** Discord communities. Friends sit at real multiplayer
-blackjack tables (each in its own thread), spin a shared roulette wheel, play a private slot machine
-and challenge each other to coinflip duels — all with **free, fictional chips** that can never be
-bought, sold or cashed out.
+blackjack and Texas Hold'em tables (each in its own thread), spin a shared roulette wheel, play a
+private slot machine, join scheduled casino events and challenge each other to coinflip duels — all
+with **free, fictional chips** that can never be bought, sold or cashed out.
 
 ![A five-player blackjack table mid-hand](docs/images/table-playing.png)
 
@@ -96,6 +98,8 @@ Further reading: [Discord setup guide](docs/DISCORD_SETUP.md) · [Architecture](
 ## Quick start
 
 Requirements: **Node.js 24+** (developed on Windows 11 with Node 24.13), a Discord application.
+For an always-on installation (automatic start and crash recovery, verified backups every 6 hours,
+updates and rollback), see [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ```powershell
 git clone https://github.com/Stoffe101/Discord-Casino-Bot.git
@@ -138,11 +142,12 @@ Full walkthrough with screenshots-in-words: **[docs/DISCORD_SETUP.md](docs/DISCO
 2. **No privileged intents are needed** — leave Presence, Server Members and Message Content off.
    The bot only uses the `Guilds` intent.
 3. Invite it with the `bot` and `applications.commands` scopes and these permissions
-   (integer `395137108992`): View Channel, Send Messages, Embed Links, Attach Files,
+   (integer `395271326720`): View Channel, Send Messages, Embed Links, Attach Files,
    Read Message History, Create Public Threads, Create Private Threads, Send Messages in Threads,
-   Manage Threads.
+   Manage Threads, and Manage Nicknames (only used for the relief fund's Sosse nickname; the bot's
+   role must sit above the roles of the players it may rename).
 
-   `https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=395137108992`
+   `https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=395271326720`
 4. `npm run register-commands`. With `DISCORD_DEV_GUILD_ID` set, commands appear instantly in that
    server; without it they are registered globally (can take up to an hour).
 5. Start the bot and run `/casinoadmin setup` in your casino channel.
@@ -199,10 +204,10 @@ changes needed. Defaults:
 | Group | Setting (default) |
 | --- | --- |
 | General | Casino name (*The Emerald Room*), casino open (on) |
-| Economy | Starting chips 1,000 · passive 50/h · passive cap 24 h · daily 250 · streak +25/day up to 7 days |
+| Economy | Starting chips 500 · passive 8/h · passive cap 48 h · daily 100 · streak +10/day up to 7 days · relief 50 per 24 h |
 | Blackjack | Bets 10–500 · 5 seats · turn 30 s · betting window 20 s · insurance window 12 s · 6 decks · S17 · 3:2 · DAS on · surrender on · insurance on · split to 4 hands · no resplit aces · 75% penetration · reveal animation on |
 | Tables | Max 6 open tables · threads on · close empty tables after 10 min · close tables without bets after 30 min |
-| Other games | Coinflip 10–1,000, 120 s expiry · Roulette 10–500 per spot, 25 s window · Slots 5–250 |
+| Other games | Coinflip 10–1,000, 120 s expiry · Roulette 10–500 per spot, 25 s window, ready majority after 8 s · Slots 5–250 |
 
 ## Test mode (one-channel allowlist)
 

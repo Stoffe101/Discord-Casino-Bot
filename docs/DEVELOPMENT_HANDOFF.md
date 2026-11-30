@@ -587,6 +587,10 @@ new rules.
   unexpired (discord.js retries re-enter the guard), or the record's saved original. The bot itself,
   `@me`, other members, other servers, extra fields, kicks, bans and roles stay refused
   (`tests/outbound-guard-nicknames.test.ts`).
+- No name, no chips: where the nickname is offered, the wallet shows only the Sosse claim, and the
+  router's plain `eco:relief` pays only after `SosseNicknames.offer` reports the player cannot be
+  renamed (owner, hierarchy, permission, not a member, already Sosse). An unanswered Discord check
+  pays nothing ("Try again").
 - Config: `CASINO_NICKNAME_GUILD_ID` must equal the guarded server (startup config error otherwise);
   `economy.reliefTitle` and `economy.reliefNickname` (now on by default) gate new claims.
 - Live verification (2026-11-30, release build 8a201b9): against a verified third-party bot in the

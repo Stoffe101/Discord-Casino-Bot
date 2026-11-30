@@ -204,6 +204,31 @@ attachment references with Components V2 and private visibility. The user confir
 buttons were visible on their latest attempt before the rollout. The original missing controls
 did not recur, and their original cause remains unknown.
 
+### Round-ending draws, clock skew and a live test (2026-11-30)
+
+- **A hit or double that ends the round** now animates in two GIFs: the drawn card on its own
+  (the first 7 frames of the reveal sequence, up to the moment the hole card starts to turn; text
+  "X draws a card", no outcome text, no controls), then the dealer's turn and the payout. The panel
+  queue renders the next animation part while the current one plays. Bench: first visible change
+  778 → 418 ms (409aba1: 970 ms); the whole sequence ends about 80 ms later (one more upload).
+- **Clock skew:** a panel answers a click with the new frame only while the interaction is younger
+  than 2.5 s. That age came from Discord's timestamp against the host clock; the test PC's clock
+  was about 3 s ahead of Discord's (Windows Time service stopped), so every click looked expired,
+  was acknowledged empty, and every frame went out as an extra message edit. Ages are now measured
+  from when the bot received the interaction (+200 ms transit allowance). Live, the bet and hit
+  clicks went back to `via: "click"`.
+- **Live test on the real client (secondary monitor, the owner's account, fictional chips):**
+  Games → Rules → Games and Wallet → Gifting → Wallet reuse their images (each image takes the
+  client 2–4 s to fetch from Discord's media proxy, cached or not); no stray images on Rules,
+  Gifting or Home. A Blackjack table opened from Games (thread notice removed from #casino), six
+  solo hands: bets, solo deal, hits that bust and a hit to 21 all showed "draws a card" then
+  "Dealer's turn" then the results; balances and achievement rewards add up. Roulette: a bet,
+  Ready 1/1, the wheel spun at the ready time. Admin panel → Unusual transfers opens. Bot-side, on
+  real Discord: the drawn-card GIF (51 KB) rendered in 152 ms and Discord accepted it 621 ms later;
+  the dealer's-turn GIF was ready (rendered during the first one's hold).
+- Not tested live (needs other people): Hold'em "Wait for big blind", event tables opening on
+  schedule, two-player Blackjack.
+
 ### Interaction bench, 409aba1 → 89b43fc (2026-11-25)
 
 `tests/harness/bench-interactions.ts` drives the real router, services, renderers and panel
@@ -381,8 +406,7 @@ For a future coordinated rollout:
 ## Remaining client checks
 
 **Focused checklist after the 2026-11-25 stabilization (first items first):**
-1. Image reuse on private screens (only proven against Fake Discord and real channel-message
-   edits, not yet on an ephemeral interaction in the client): open Games → Rules → Games, and
+1. (Done 2026-11-30 on the owner's client; repeat on mobile.) Image reuse on private screens: open Games → Rules → Games, and
    Wallet → Gifting → Wallet. The banner and the wallet badge must appear every time, and Home
    right after Games must not show a stray banner (kept images stay unreferenced). If an
    image is ever missing, set `canKeepAttachments` to always return false in

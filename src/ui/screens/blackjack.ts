@@ -6,7 +6,7 @@ import { myTable, myTableLine, returnToTableButton, seatConflict } from './my-ta
 import { cardLabel } from '../../games/cards.js';
 import { currentTurnUserId, describeRules, describeTotal, handValue, type BlackjackRules } from '../../games/blackjack/engine.js';
 import { isMultiplayerLayout, renderTableSvg } from '../../render/table-image.js';
-import { rulesFromSettings } from '../../tables/blackjack-table-service.js';
+import { ALL_IN_DEAL_DELAY_MS, rulesFromSettings } from '../../tables/blackjack-table-service.js';
 import { buildTableView, describeTableForAlt } from '../../tables/table-view.js';
 import type { LastRoundResult, LogEntry, RenderHint, ResultSeat, TableSnapshot } from '../../tables/types.js';
 import { tableAnimation, type AnimationPart } from './table-animation.js';
@@ -703,7 +703,7 @@ export function rulesScreen(app: CasinoApp, guildId: string, tableId?: string): 
             .join('\n')}`,
         ),
         text(
-          `### How a hand works\n1. Bet with the chip buttons — the hand is dealt ${bj.bettingSeconds}s after the first bet, or 3s after everyone is in.\n2. On your turn the action buttons light up. You have **${bj.turnSeconds}s** per decision; then the hand stands.\n3. The dealer plays, everyone is paid, and betting reopens straight away.\n-# Payouts: win 1:1 · blackjack ${rules.blackjackPayout.numerator}:${rules.blackjackPayout.denominator} · push returns your bet · fractions of a chip round down.`,
+          `### How a hand works\n1. Bet with the chip buttons — the hand is dealt ${bj.bettingSeconds}s after the first bet, ${ALL_IN_DEAL_DELAY_MS / 1000}s after everyone has bet, or straight away when you play alone.\n2. On your turn the action buttons light up. You have **${bj.turnSeconds}s** per decision; then the hand stands.\n3. The dealer plays, everyone is paid, and betting reopens straight away.\n-# Payouts: win 1:1 · blackjack ${rules.blackjackPayout.numerator}:${rules.blackjackPayout.denominator} · push returns your bet · fractions of a chip round down.`,
         ),
         text(`-# Shuffles use a cryptographically secure random generator. Admins cannot see or change upcoming cards.`),
       ]),

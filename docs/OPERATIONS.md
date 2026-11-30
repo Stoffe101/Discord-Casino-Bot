@@ -196,12 +196,19 @@ database (`Discord-Casino-Bot-grand\data\grand-test.db`) is a test environment a
    table mid-hand (`node data\deploy-check.mjs inspect` in the grand worktree).
 7. **Stop the test runtime** (it uses the same bot token; two gateways on one token are not allowed):
    in the grand worktree, create `data\grand-test.db.stop` and wait until its process
-   (`data\grand-test-runtime.json`) has exited.
+   (`data\grand-test-runtime.json`) has exited. Then retire its lobby, which production would
+   otherwise leave in #casino un-updated:
+   `node --env-file=..\Discord-Casino-Bot\.env data\retire-test-lobby.mjs --delete` (in the grand
+   worktree). It deletes only the message `grand-test.db` records as its lobby, and only if this bot
+   wrote it and the test runtime has stopped; without `--delete` it is a dry run. Production keeps
+   the first release's lobby message (it updates it) and sweeps that release's closed table panel.
 8. **Install, back up and start:**
    `.\scripts\Update-Casino.ps1 -Release v1.0.0-644f4dd -InitialDatabase <full path of db>`
    copies the database by online backup (the original is only read), rehearses, takes a verified
    pre-upgrade backup, switches to the release, starts it (migrations 2–7 run on the first start)
-   and health-checks it for 60 s.
+   and health-checks it for 60 s. On this first install there is no earlier release to fall back
+   to: a failed health check exits 1 and leaves the bot running for inspection (`Status-Casino.ps1`,
+   the log); stop it with `Stop-Casino.ps1` if it is unhealthy.
 9. **Rollback artifacts:** the pre-upgrade backup in `backups\` and the untouched original database;
    the test runtime and its frozen builds stay in the grand worktree.
 10. **Exactly one instance:** `.\scripts\Status-Casino.ps1` shows RUNNING with one verified PID; the bot's

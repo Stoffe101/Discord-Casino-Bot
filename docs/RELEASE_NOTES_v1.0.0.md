@@ -62,3 +62,17 @@ earned under (migration 7). Defaults change for servers that never set them: sta
   timeout; a clock a few seconds off Discord's made every click slower.
 - The admin "Refresh lobby" did nothing after the lobby was deleted; setup could race a refresh into
   two lobbies; a long audit log could exceed Discord's text limit.
+
+## Known limitations
+
+- **Sosse server nickname is off.** The relief fund's optional "Sosse" title (30 minutes, shown in
+  the casino profile) works; changing the player's real Discord nickname is disabled until the owner
+  approves it separately. While the channel guard is on, the bot cannot change nicknames at all
+  (Discord's nickname change is a server-wide action outside #casino), and Discord never lets a bot
+  rename the server owner.
+- Animated images take Discord's own client about 2–4 seconds to load the first time; the game
+  itself has already moved on and the buttons work meanwhile.
+- If the PC's clock drifts several seconds from Discord's, the bot corrects for it, but keeping
+  Windows Time running is recommended.
+- Multiplayer behaviour was verified with simulated players (up to 120 at 20 tables) and one real
+  Discord account; play by several real people at once has not been observed yet.

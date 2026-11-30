@@ -170,3 +170,62 @@ the channel, and which commands are registered.
 | Supervisor state `crash-loop` | `logs\casino-<today>.log` errors; fix, then `.\Restart-Casino.ps1` |
 | Errors in Status | `logs\casino-<date>.log` (JSON lines; `level` = error/warn) |
 | "Latest backup: none" or old | `database backup failed` entries in the log; `.\Backup-Casino.ps1` to test |
+
+## First production cutover (v1.0.0)
+
+Prepared already: the installation folder and config, the frozen release `v1.0.0-644f4dd` (commit
+`644f4dd`, green CI on Windows and Ubuntu), the scheduled task (registered, **disabled**). The
+cutover itself waits for the owner's go-ahead. About 2 minutes of downtime. Commands run in the
+installation folder (`Discord-Casino-Bot-stable`) unless a step names another folder.
+
+**Database.** Production starts from the first release's database
+(`Discord-Casino-Bot\data\casino.db`, the original production record). The expansion's test
+database (`Discord-Casino-Bot-grand\data\grand-test.db`) is a test environment and is not copied.
+
+1. **Release:** `Get-Content releases\v1.0.0-644f4dd\RELEASE.json` names commit `644f4dd`.
+2. **Built and verified:** the release was built by `Update-Casino.ps1 -BuildOnly` (typecheck and
+   build in a clean worktree, production dependencies only); its db-tool rehearsed, backed up and
+   restore-tested a copy of the first release's database.
+3. **Rehearse again** (read-only on the source):
+   `node releases\v1.0.0-644f4dd\dist\scripts\db-tool.js rehearse <db> scratch`
+   must print `"ok": true` (schema 1 → 7, every balance equal to its ledger).
+4. **The database** (`<db>` above and below): `..\Discord-Casino-Bot\data\casino.db` (1 server).
+5. **What carries over:** `node releases\v1.0.0-644f4dd\dist\scripts\db-tool.js inspect <db>`
+   shows the players and chips (and `"mismatched": 0`).
+6. **Nothing in play:** the first release's bot is not running; the test runtime must have no open
+   table mid-hand (`node data\deploy-check.mjs inspect` in the grand worktree).
+7. **Stop the test runtime** (it uses the same bot token; two gateways on one token are not allowed):
+   in the grand worktree, create `data\grand-test.db.stop` and wait until its process
+   (`data\grand-test-runtime.json`) has exited.
+8. **Install, back up and start:**
+   `.\scripts\Update-Casino.ps1 -Release v1.0.0-644f4dd -InitialDatabase <full path of db>`
+   copies the database by online backup (the original is only read), rehearses, takes a verified
+   pre-upgrade backup, switches to the release, starts it (migrations 2–7 run on the first start)
+   and health-checks it for 60 s.
+9. **Rollback artifacts:** the pre-upgrade backup in `backups\` and the untouched original database;
+   the test runtime and its frozen builds stay in the grand worktree.
+10. **Exactly one instance:** `.\scripts\Status-Casino.ps1` shows RUNNING with one verified PID; the bot's
+    database lock refuses any second one.
+11. **Server and channel:** the log line `Channel guard: outgoing Discord actions are limited to one
+    channel and its threads` names the configured server and #casino.
+12. **Ledger:** `node releases\v1.0.0-644f4dd\dist\scripts\db-tool.js inspect data\casino.db` shows
+    `"mismatched": 0`; `/casinoadmin health` in Discord.
+13. **Lobby:** the lobby message in #casino updates (or `/casinoadmin setup` in #casino).
+14. **Commands:**
+    `node --env-file=config\casino.env releases\v1.0.0-644f4dd\dist\scripts\register-commands.js`
+    (server only, no development tools), then `npm run check:discord` from the grand worktree with
+    the production settings shows `devToolsRegistered: false`.
+15. **Games:** Games in Discord shows Blackjack, Hold'em, Roulette, Slots, Coinflip and Events.
+16. **Autostart:** `.\scripts\Install-CasinoTask.ps1 -Enable`, then `.\scripts\Status-Casino.ps1`
+    shows the task Ready.
+17. **Logs:** `.\scripts\Status-Casino.ps1` shows 0 errors; `logs\casino-<today>.log` has the
+    startup lines.
+
+**Owner's Discord changes before inviting friends** (nothing here is changed by the scripts):
+give @everyone (or the friends' role) View Channel, Read Message History and Use Application
+Commands in #casino; remove Administrator from the bot's role and give it the nine permissions
+listed above; optionally limit the bot's commands to #casino (Server Settings → Integrations).
+
+**Rollback of the cutover:** `.\scripts\Stop-Casino.ps1` (its stop flag keeps it stopped, also across
+reboots) and, if wanted, restart the test runtime from the grand worktree. The original database
+was never modified, so going back loses only what was played in production since the cutover.

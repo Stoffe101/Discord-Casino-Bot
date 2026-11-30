@@ -99,9 +99,18 @@ function Write-CasinoLog($Paths, [string]$Message) {
     Write-Host $line
 }
 
+# Runs a native tool (git, npm, node). Windows PowerShell treats anything such a tool writes to
+# stderr (progress, warnings) as an error when ErrorActionPreference is Stop, so the tool is run with
+# Continue and judged by its exit code alone. Returns the output lines; $LASTEXITCODE is kept.
+function Invoke-Native([scriptblock]$Block) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { return @(& $Block 2>&1 | ForEach-Object { "$_" }) } finally { $ErrorActionPreference = $previous }
+}
+
 function Invoke-DbTool($Paths, $Release, [string[]]$ToolArgs) {
     $tool = Join-Path $Release.Dir 'dist\scripts\db-tool.js'
-    $output = & node --no-warnings $tool @ToolArgs
+    $output = Invoke-Native { node --no-warnings $tool @ToolArgs }
     $code = $LASTEXITCODE
     $text = ($output | Out-String).Trim()
     $parsed = $null

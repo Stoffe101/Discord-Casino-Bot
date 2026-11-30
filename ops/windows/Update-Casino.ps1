@@ -25,15 +25,18 @@ $paths = Get-CasinoPaths $Root
 New-Item -ItemType Directory -Force -Path $paths.Releases, $paths.Backups, $paths.Logs, $paths.State, $paths.Data | Out-Null
 
 function Invoke-Checked([string]$What, [scriptblock]$Block) {
-    & $Block
-    if ($LASTEXITCODE -ne 0) { throw "$What failed (exit $LASTEXITCODE)" }
+    $lines = Invoke-Native $Block
+    if ($LASTEXITCODE -ne 0) {
+        $lines | Select-Object -Last 20 | ForEach-Object { Write-Host "  $_" }
+        throw "$What failed (exit $LASTEXITCODE)"
+    }
 }
 
 # ---------------------------------------------------------------- build
-$sha = (git -C $Repo rev-parse --verify "$Commit^{commit}").Trim()
+$sha = ((Invoke-Native { git -C $Repo rev-parse --verify "$Commit^{commit}" }) | Select-Object -Last 1).Trim()
 if ($LASTEXITCODE -ne 0 -or -not $sha) { throw "Unknown commit $Commit in $Repo" }
 $short = $sha.Substring(0, 7)
-$pkgJson = git -C $Repo show "${sha}:package.json" | Out-String | ConvertFrom-Json
+$pkgJson = (Invoke-Native { git -C $Repo show "${sha}:package.json" }) -join "`n" | ConvertFrom-Json
 $name = "v$($pkgJson.version)-$short"
 $dir = Join-Path $paths.Releases $name
 $existing = Join-Path $dir 'RELEASE.json'
@@ -41,10 +44,10 @@ if ((Test-Path -LiteralPath $existing) -and ((Get-Content -LiteralPath $existing
     Write-CasinoLog $paths "update: release $name already built"
 } else {
     $build = Join-Path $paths.Root "build\$short"
-    if (Test-Path -LiteralPath $build) { git -C $Repo worktree remove --force $build 2>$null; Remove-Item -LiteralPath $build -Recurse -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $build) { [void](Invoke-Native { git -C $Repo worktree remove --force $build }); Remove-Item -LiteralPath $build -Recurse -Force -ErrorAction SilentlyContinue }
     Write-CasinoLog $paths "update: building $name from $Repo"
-    Invoke-Checked 'git worktree add' { git -C $Repo worktree add --detach $build $sha }
     try {
+        Invoke-Checked 'git worktree add' { git -C $Repo worktree add --detach $build $sha }
         Push-Location $build
         try {
             Invoke-Checked 'npm ci' { npm ci --no-audit --no-fund }
@@ -59,11 +62,11 @@ if ((Test-Path -LiteralPath $existing) -and ((Get-Content -LiteralPath $existing
         }
         Push-Location $dir
         try { Invoke-Checked 'npm ci --omit=dev' { npm ci --omit=dev --no-audit --no-fund } } finally { Pop-Location }
-        [ordered]@{ version = $pkgJson.version; commit = $sha; builtAt = (Get-Date).ToString('o'); node = (node -v); source = $Repo } |
+        [ordered]@{ version = $pkgJson.version; commit = $sha; builtAt = (Get-Date).ToString('o'); node = ((Invoke-Native { node -v }) -join ''); source = $Repo } |
             ConvertTo-Json | Set-Content -LiteralPath $existing -Encoding UTF8
         Write-CasinoLog $paths "update: built $name"
     } finally {
-        git -C $Repo worktree remove --force $build 2>$null
+        [void](Invoke-Native { git -C $Repo worktree remove --force $build })
         Remove-Item -LiteralPath $build -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

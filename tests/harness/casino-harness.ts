@@ -32,6 +32,8 @@ export interface HarnessOptions {
   clock?: ManualClock;
   logger?: Logger;
   nicknameMembers?: NicknameMembers;
+  /** Authorize the real Sosse nickname in this server (the real Discord adapter, unless nicknameMembers). */
+  nicknameGuild?: boolean;
 }
 
 export class CasinoHarness {
@@ -67,7 +69,8 @@ export class CasinoHarness {
     this.guard = options.guard === false ? null : new OutboundGuard({ guildId: this.guildId, channelId: this.casino, applicationId: this.fd.appId, allowThreads: options.allowThreads ?? false }, logger);
     this.bot = new CasinoBot(this.app, logger, {
       guard: this.guard,
-      ...(options.nicknameMembers ? { nicknameGuildId: this.guildId, nicknameMembers: options.nicknameMembers } : {}),
+      ...(options.nicknameMembers || options.nicknameGuild ? { nicknameGuildId: this.guildId } : {}),
+      ...(options.nicknameMembers ? { nicknameMembers: options.nicknameMembers } : {}),
       animations: options.animations ?? options.timing === 'real',
       makeRequest: this.fd.makeRequest as never,
       ...(options.timing === 'real' ? {} : { timing: { frameDelayMs: 0, dealFrameMs: 0, spinFrameMs: 0, animationScale: 0, tableMinIntervalMs: 0, wheelMinIntervalMs: 0, lobbyDebounceMs: 0 } }),

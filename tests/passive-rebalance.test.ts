@@ -60,7 +60,7 @@ it('credits income earned at the old rate once, then accrues at 8/h', () => {
   const ownBefore = player(db, OWN, 'veteran');
 
   const migrated = db.migrate();
-  expect(migrated.applied).toEqual([7]);
+  expect(migrated.applied).toEqual([7, 8]);
 
   expect(player(db, G, 'veteran').balance).toBe(start + 480); // 20/h, capped at 24 h
   expect(player(db, G, 'recent').balance).toBe(start + 100);

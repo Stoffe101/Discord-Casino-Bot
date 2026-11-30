@@ -5,7 +5,9 @@
  * Reports: the bot's effective permissions in the casino channel (and which required ones are
  * missing), whether it has Administrator (it shouldn't need it), whether ordinary members
  * (@everyone) can see the channel and use slash commands there, and which commands are registered
- * to the server and globally. Changes nothing.
+ * to the server and globally. For the Sosse nickname (CASINO_NICKNAME_GUILD_ID): whether the bot
+ * has Manage Nicknames, its highest role, and which roles sit at or above it (members holding them
+ * cannot be renamed, and neither can the server owner). Changes nothing.
  */
 import { PermissionFlagsBits, REST, Routes } from 'discord.js';
 import { loadEnvFile, readEnv } from '../config/env.js';
@@ -32,7 +34,7 @@ const REQUIRED: Array<[string, bigint]> = [
 ];
 
 interface Overwrite { id: string; type: number; allow: string; deny: string }
-interface Role { id: string; permissions: string }
+interface Role { id: string; name: string; position: number; managed: boolean; permissions: string }
 
 /** Discord's permission algorithm for a member in a channel (server roles, then channel overwrites). */
 function effective(roles: Role[], memberRoleIds: string[], overwrites: Overwrite[], memberId: string | null): bigint {
@@ -67,6 +69,15 @@ async function main(): Promise<void> {
     || (BigInt(roles.find((r) => r.id === guildId)!.permissions) & PermissionFlagsBits.Administrator) !== 0n;
   const missing = REQUIRED.filter(([, flag]) => (bot & flag) !== flag).map(([name]) => name);
   const everyone = effective(roles, [], overwrites, null);
+  // The Sosse nickname: a server-wide permission plus the role order (Discord compares positions;
+  // equal positions are ordered by role id, the older role ranking higher).
+  const rank = (r: Role) => [r.position, -BigInt(r.id)] as const;
+  const above = (a: Role, b: Role) => rank(a)[0] !== rank(b)[0] ? rank(a)[0] > rank(b)[0] : rank(a)[1] > rank(b)[1];
+  const myRoles = roles.filter((r) => member.roles.includes(r.id));
+  const top = myRoles.reduce<Role | null>((best, r) => (!best || above(r, best) ? r : best), null);
+  const serverPerms = myRoles.reduce((p, r) => p | BigInt(r.permissions), BigInt(roles.find((r) => r.id === guildId)!.permissions));
+  const manageNicknames = (serverPerms & (PermissionFlagsBits.Administrator | PermissionFlagsBits.ManageNicknames)) !== 0n;
+  const nicknameAuthorized = (process.env.CASINO_NICKNAME_GUILD_ID ?? '').trim() === guildId;
   const guildCommands = (await rest.get(Routes.applicationGuildCommands(env.clientId, guildId))) as Array<{ name: string; options?: Array<{ name: string }> }>;
   const globalCommands = (await rest.get(Routes.applicationCommands(env.clientId))) as Array<{ name: string }>;
   const report = {
@@ -80,9 +91,17 @@ async function main(): Promise<void> {
     guildCommands: guildCommands.map((c) => c.name).sort(),
     devToolsRegistered: guildCommands.some((c) => c.name === 'casinoadmin' && c.options?.some((o) => o.name === 'reset-dev')),
     globalCommands: globalCommands.map((c) => c.name),
+    sosseNickname: {
+      authorized: nicknameAuthorized,
+      botHasManageNicknames: manageNicknames,
+      botHighestRole: top ? `${top.name} (position ${top.position})` : '@everyone',
+      botIntegrationRole: myRoles.find((r) => r.managed)?.name ?? null,
+      // Members holding any of these cannot be renamed (other bots' integration roles left out).
+      rolesAtOrAboveBot: top ? roles.filter((r) => r.id !== guildId && !r.managed && (r.id === top.id || above(r, top))).sort((a, b) => b.position - a.position).map((r) => r.name) : [],
+    },
   };
   console.log(JSON.stringify(report, null, 1));
-  process.exit(report.botPermissionsOk ? 0 : 1);
+  process.exit(report.botPermissionsOk && (!nicknameAuthorized || manageNicknames) ? 0 : 1);
 }
 
 main().catch((error: unknown) => {

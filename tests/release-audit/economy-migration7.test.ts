@@ -158,7 +158,7 @@ describe('migration 7 edge matrix (expansion database at schema 6, old defaults 
     const heldBefore = playerRow(db, 'none', 'held');
     const futureBefore = playerRow(db, 'none', 'future');
     const t0 = Date.now();
-    expect(db.migrate().applied).toEqual([7]);
+    expect(db.migrate().applied).toEqual([7, 8]);
 
     for (const [g, exp] of Object.entries(expected)) {
       for (const u of ['full', 'part'] as const) {
@@ -226,7 +226,7 @@ describe('migration 7 failure rolls back completely', () => {
     expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM ledger WHERE reference = 'migration:7'")!.n).toBe(0);
     expect(db.get('SELECT id FROM schema_migrations WHERE id = 7')).toBeUndefined();
     expect(db.get("SELECT name FROM sqlite_temp_master WHERE name = 'passive_rebalance'")).toBeUndefined();
-    expect(db.migrate().applied).toEqual([7]);
+    expect(db.migrate().applied).toEqual([7, 8]);
     expect(migrationCredit(db, 'g', 'u')?.amount).toBe(480);
   });
 });
@@ -268,7 +268,7 @@ describe('schema 1 -> 7 preserves every row', () => {
       'player_stats', 'player_achievements', 'player_unlocks', 'player_missions', 'coinflip_challenges', 'highlights'];
     const snapshot = () => Object.fromEntries(tables.map((name) => [name, db.all<Record<string, unknown>>(`SELECT rowid AS _rowid, * FROM ${name} ORDER BY rowid`)]));
     const before = snapshot();
-    expect(db.migrate().applied).toEqual([2, 3, 4, 5, 6, 7]);
+    expect(db.migrate().applied).toEqual([2, 3, 4, 5, 6, 7, 8]);
     const after = snapshot();
 
     for (const name of tables) {

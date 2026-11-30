@@ -37,10 +37,10 @@ describe('expanded wallet', () => {
     const restarted = new CasinoApp({ db: h.db, clock: h.clock, logger: silentLogger });
     economy.adminAdjust({ guildId: h.guildId, userId: alice.id, actorId: 'admin', reason: 'Testing cooldown', amount: -50 });
     expect(restarted.economy.reliefStatus(h.guildId, alice.id)).toMatchObject({ reason: 'cooldown' });
-    await h.advance(HOUR / 2);
+    await h.advance(HOUR); // the Sosse title lasts the Sosse duration (60 minutes)
     profile = h.seen(await h.slash(alice, 'profile'));
     expect(h.text(profile)).not.toContain('Sosse');
-    await h.advance(DAY - HOUR / 2);
+    await h.advance(DAY - HOUR);
     expect(restarted.economy.reliefStatus(h.guildId, alice.id)).toMatchObject({ eligible: true });
     expect(economy.reconcile()).toEqual([]);
     await restarted.shutdown();

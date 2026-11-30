@@ -10,6 +10,7 @@ import { COLORS, ICONS } from '../theme.js';
 import { NAV, casinoName, levelLine, name, navRow, type Viewer } from './common.js';
 import { balanceText, rewardSummary } from './dashboard.js';
 import { myTable, myTableLine, returnToTableButton } from './my-table.js';
+import { brokeBoyBlock } from './sosse.js';
 
 /** Claim buttons shared by Home, Wallet and Rewards. */
 export function claimButtons(app: CasinoApp, viewer: Viewer, from: 'home' | 'wallet' | 'rewards' = 'home') {
@@ -120,7 +121,11 @@ export function ledgerLine(entry: LedgerRow, compact = false): string {
   return `\`${amount.padStart(8)}\` ${label}${memo.length > 90 ? `${memo.slice(0, 89)}…` : memo} · ${discordTime(entry.created_at)}`;
 }
 
-export async function walletScreen(app: CasinoApp, viewer: Viewer): Promise<Screen> {
+/**
+ * `sosseNickname`: the real Sosse server nickname is offered here (SosseNicknames.offered, which
+ * knows the deployment's authorized server); otherwise the Sosse option is the casino title only.
+ */
+export async function walletScreen(app: CasinoApp, viewer: Viewer, options: { sosseNickname?: boolean } = {}): Promise<Screen> {
   app.economy.ensurePlayer(viewer.guildId, viewer.userId, viewer.displayName);
   const wallet = app.economy.getWallet(viewer.guildId, viewer.userId);
   const relief = app.economy.reliefStatus(viewer.guildId, viewer.userId);
@@ -136,8 +141,7 @@ export async function walletScreen(app: CasinoApp, viewer: Viewer): Promise<Scre
   const dailyLine = settings.economy.dailyReward <= 0 ? null
     : daily.available ? `**Daily reward** · **${chips(daily.amount)}** ready${daily.streak > 1 ? ` · day ${daily.streak} streak` : ''}`
       : `**Daily reward** · claimed · next ${discordTime(daily.nextAt)}${daily.streak > 1 ? ` · ${daily.streak}-day streak` : ''}`;
-  const reliefText = relief.eligible
-    ? `### Emerald Relief Fund\nRunning low? **${chips(relief.amount)} free chips** are yours to claim.${relief.titleOffered ? '\n-# Optionally wear the casino title **Sosse** for 30 minutes while you play — just for fun.' : ''}`
+  const reliefText = relief.eligible ? null
     : relief.reason === 'rewards' && wallet.balance < 10 ? '-# Emerald Relief Fund: collect your rewards above first.'
     : relief.nextAt && wallet.balance < 10 ? `-# Emerald Relief Fund: next available ${discordTime(relief.nextAt)}.` : null;
   const committed = wallet.reserved > 0
@@ -155,10 +159,9 @@ export async function walletScreen(app: CasinoApp, viewer: Viewer): Promise<Scre
         text(`### Rewards\n${[passiveLine, dailyLine].filter(Boolean).join('\n') || '-# Rewards are switched off on this server.'}`),
         claims.length ? row(...claims) : null,
         reliefText ? text(reliefText) : null,
-        relief.eligible ? row(
-          button({ id: cid('eco', 'relief'), label: `Claim ${chips(relief.amount)} chips`, emoji: ICONS.rewards, tone: 'success' }),
-          relief.titleOffered ? button({ id: cid('eco', 'relief', 'title'), label: 'Claim as Sosse', emoji: ICONS.sosse }) : null,
-        ) : null,
+        ...(relief.eligible
+          ? brokeBoyBlock(relief.amount, settings.economy.sosseMinutes, !relief.titleOffered ? null : options.sosseNickname ? 'nickname' : 'title')
+          : []),
         separator(),
         text(recent.length ? `### Recent activity\n${recent.map((entry) => ledgerLine(entry, true)).join('\n')}` : '### Recent activity\n-# Nothing yet — your wins, bets and rewards will show up here.'),
         row(

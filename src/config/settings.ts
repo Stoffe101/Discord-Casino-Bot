@@ -19,6 +19,8 @@ export interface GuildSettings {
     reliefCooldownHours: number;
     reliefTitle: boolean;
     reliefNickname: boolean;
+    /** How long the Sosse option lasts: the casino title and the real server nickname. */
+    sosseMinutes: number;
     giftingEnabled: boolean;
     giftDailyLimit: number;
   };
@@ -72,7 +74,10 @@ export const DEFAULT_SETTINGS: GuildSettings = {
     reliefAmount: 50,
     reliefCooldownHours: 24,
     reliefTitle: true,
-    reliefNickname: false,
+    // The real server nickname is only ever offered in the one server the deployment authorizes
+    // (CASINO_NICKNAME_GUILD_ID); this switch lets that server's admins turn it off.
+    reliefNickname: true,
+    sosseMinutes: 60,
     giftingEnabled: true,
     giftDailyLimit: 500,
   },
@@ -143,8 +148,9 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
 
   { key: 'economy.reliefAmount', group: 'economy', label: 'Relief grant', help: 'Set to zero to close the relief fund', type: 'int', min: 0, max: 1000 },
   { key: 'economy.reliefCooldownHours', group: 'economy', label: 'Relief cooldown (h)', help: 'Time between eligible relief claims', type: 'int', min: 1, max: 168 },
-  { key: 'economy.reliefTitle', group: 'economy', label: 'Sosse title', help: 'Offer an optional temporary casino profile title', type: 'bool' },
-  { key: 'economy.reliefNickname', group: 'economy', label: 'Sosse server nickname', help: 'Offer a temporary nickname when the deployment has authorized it', type: 'bool' },
+  { key: 'economy.reliefTitle', group: 'economy', label: 'Sosse option', help: 'Offer relief as Sosse: a temporary casino title (and nickname, below)', type: 'bool' },
+  { key: 'economy.reliefNickname', group: 'economy', label: 'Sosse server nickname', help: 'New Sosse claims also change the real server nickname (authorized server only)', type: 'bool' },
+  { key: 'economy.sosseMinutes', group: 'economy', label: 'Sosse duration (min)', help: 'How long the Sosse title and nickname last', type: 'int', min: 5, max: 1440 },
   { key: 'economy.giftingEnabled', group: 'economy', label: 'Chip gifting', help: 'Allow small gifts between established accounts', type: 'bool' },
   { key: 'economy.giftDailyLimit', group: 'economy', label: 'Daily gift limit', help: 'Maximum sent by one player per UTC day', type: 'int', min: 10, max: 5000 },
   { key: 'highlights.enabled', group: 'highlights', label: 'Activity highlights', help: 'Show notable moments in the casino lobby', type: 'bool' },

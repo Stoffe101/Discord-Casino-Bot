@@ -143,7 +143,7 @@ describe('eligibility', () => {
     clock.advance(1);
     expect(status(app, 'a')).toMatchObject({ eligible: true });
     app.economy.claimRelief(G, 'a', true);
-    expect(app.economy.requirePlayer(G, 'a').relief_title_until).toBe(clock.now() + HOUR / 2);
+    expect(app.economy.requirePlayer(G, 'a').relief_title_until).toBe(clock.now() + HOUR); // the Sosse duration, 60 minutes by default
     expect(app.economy.ledgerPage(G, 'a', 20).filter((row) => row.type === 'emergency_relief')).toHaveLength(2);
   });
 });

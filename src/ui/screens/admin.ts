@@ -47,7 +47,10 @@ export function adminScreen(app: CasinoApp, guildId: string, group: SettingGroup
           button({ id: cid('adm', 'lobby'), label: 'Refresh lobby', emoji: ICONS.refresh, disabled: !lobby.channelId }),
           button({ id: cid('adm', 'health'), label: 'Health check' }),
         ),
-        row(button({ id: cid('adm', 'transfers'), label: 'Unusual transfers' })),
+        row(
+          button({ id: cid('adm', 'transfers'), label: 'Unusual transfers' }),
+          button({ id: cid('adm', 'sosse'), label: 'Sosse nicknames', emoji: ICONS.sosse }),
+        ),
       ]),
     ],
   };

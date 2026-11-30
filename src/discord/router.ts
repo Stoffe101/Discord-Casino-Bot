@@ -13,14 +13,15 @@ import {
   type UserContextMenuCommandInteraction,
 } from 'discord.js';
 import type { CasinoApp } from '../app/casino-app.js';
+import { HOUR } from '../core/clock.js';
 import { InsufficientFundsError, StaleActionError, UserError, isUserError } from '../core/errors.js';
-import { chips, discordTime, escapeMarkdown, plural, signedChips, parseChipAmount } from '../core/format.js';
+import { chips, escapeMarkdown, plural, signedChips, parseChipAmount } from '../core/format.js';
 import { newId, shortCode } from '../core/random.js';
 import { getSpec, type SettingGroup } from '../config/settings.js';
 import { parseEventTime } from '../domain/casino-events.js';
 import { eventBuyInModal, eventDetailsScreen, eventEditor, eventInviteModal, eventSeatConflictScreen, eventSeatedScreen, eventsScreen, eventTableModal } from '../ui/screens/events.js';
 import { assertMaySit, closeEventTable, openEventTable, seatAtEventTable } from './event-tables.js';
-import { MIN_GIFT } from '../domain/economy/economy-service.js';
+import { MIN_GIFT, reliefError } from '../domain/economy/economy-service.js';
 import { resetGuildData } from '../domain/dev-reset.js';
 import type { LeaderboardCategory, LeaderboardPeriod } from '../domain/leaderboard-service.js';
 import { LEADERBOARD_CATEGORIES } from '../domain/leaderboard-service.js';
@@ -34,6 +35,7 @@ import { button, linkButton, row, withNote, type Screen } from '../ui/kit.js';
 import { COLORS, ICONS } from '../ui/theme.js';
 import { noticeScreen, errorScreen, NAV, returnToCasino, type Viewer } from '../ui/screens/common.js';
 import { homeScreen, walletScreen, historyScreen, walletStatsScreen } from '../ui/screens/home.js';
+import { SOSSE_CONSENT_TTL_MS, sosseAdminScreen, sosseClaimedScreen, sosseConsentScreen } from '../ui/screens/sosse.js';
 import { profileScreen, preferencesScreen, achievementsScreen, styleScreen, applyCosmetic } from '../ui/screens/profile.js';
 import { leaderboardScreen } from '../ui/screens/leaderboard.js';
 import { confirmGiftScreen, giftAmountModal, giftingScreen } from '../ui/screens/wallet-social.js';
@@ -366,7 +368,7 @@ export class InteractionRouter {
       case 'casino':
         return this.show(i, await homeScreen(this.app, viewer));
       case 'wallet':
-        return this.show(i, await walletScreen(this.app, viewer));
+        return this.show(i, await this.wallet(viewer));
       case 'daily': {
         const claim = this.app.economy.claimDaily(viewer.guildId, viewer.userId);
         return this.show(i, noticeScreen({
@@ -545,6 +547,7 @@ export class InteractionRouter {
       }
       case 'eco':
         arm(ephemeral ? 'update' : 'reply');
+        if (action === 'sosse' || action === 'sossego' || action === 'nickname') return this.sosse(i, viewer, action, args);
         return this.claimReward(i, viewer, action, args[0] ?? 'home');
       case 'prefs': {
         arm(ephemeral ? 'update' : 'reply');
@@ -592,7 +595,7 @@ export class InteractionRouter {
       case 'home':
         return this.show(i, await homeScreen(this.app, viewer));
       case 'wallet':
-        return this.show(i, await walletScreen(this.app, viewer));
+        return this.show(i, await this.wallet(viewer));
       case 'history':
         return this.show(i, historyScreen(this.app, viewer, intArg(args[0])));
       case 'matches':
@@ -738,27 +741,51 @@ export class InteractionRouter {
     return this.show(i, eventDetailsScreen(this.app, viewer, event));
   }
 
+  /** The wallet, with the Sosse option this server offers. */
+  private wallet(viewer: Viewer): Promise<Screen> {
+    return walletScreen(this.app, viewer, { sosseNickname: this.bot.nicknames.offered(viewer.guildId) });
+  }
+
+  /**
+   * The Broke Boy Buy-in as Sosse. 'sosse' shows the consent screen (what changes, for how long,
+   * and the way out); 'sossego' is the confirm button on that screen. The target is always the
+   * player who clicked: a component ID carries no one else's identity, and its user, duration and
+   * age must match, so a forged, stale or someone else's button cannot change any nickname.
+   */
+  private async sosse(i: Component, viewer: Viewer, action: string, args: string[]): Promise<void> {
+    const relief = this.app.economy.reliefStatus(viewer.guildId, viewer.userId);
+    if (action === 'nickname') {
+      // The two-step button of an earlier build: the nickname is now part of the claim itself.
+      throw new UserError('That button belongs to an older version of the relief fund. Open your wallet to see what you can claim.', 'stale', 'Relief fund');
+    }
+    if (!relief.eligible) throw reliefError(relief.reason);
+    const now = this.app.clock.now();
+    if (action === 'sossego') {
+      const [owner, minutes, issued] = [args[0], intArg(args[1], -1), intArg(args[2], 0) * 1000];
+      if (!this.fromEphemeral(i) || owner !== viewer.userId) throw new UserError('Open your own wallet to claim relief.', 'not_yours', 'Relief fund');
+      const current = this.app.settings.get(viewer.guildId).economy.sosseMinutes;
+      const stale = now - issued > SOSSE_CONSENT_TTL_MS || issued > now + 60_000;
+      if (stale || minutes !== current) {
+        const offer = await this.bot.nicknames.offer(viewer.guildId, viewer.userId);
+        const note = stale ? '-# That offer timed out, so here it is again. Nothing was claimed yet.' : '-# The Sosse duration just changed. Please confirm again.';
+        return this.show(i, sosseConsentScreen(viewer, relief.amount, offer, now, note));
+      }
+      const claim = await this.bot.nicknames.claim(viewer.guildId, viewer.userId);
+      const cooldown = this.app.settings.get(viewer.guildId).economy.reliefCooldownHours * HOUR;
+      return this.show(i, sosseClaimedScreen(claim, claim.ledger.created_at + cooldown));
+    }
+    const offer = await this.bot.nicknames.offer(viewer.guildId, viewer.userId);
+    return this.show(i, sosseConsentScreen(viewer, relief.amount, offer, now));
+  }
+
   private async claimReward(i: Component, viewer: Viewer, action: string, from: string): Promise<void> {
     let note: string | null = null;
-    if (action === 'nickname') {
-      if (!this.fromEphemeral(i) || from !== viewer.userId || !this.bot.nicknames) throw new UserError('Open your own casino relief controls.');
-      const until = await this.bot.nicknames.accept(viewer.guildId, viewer.userId);
-      return this.notice(i, 'Sosse nickname set', 'Your nickname is set to **Sosse** until ' + discordTime(until) + '.', 'success');
-    }
     if (action === 'relief') {
+      // 'title' is the title-only Sosse option (servers without the real nickname). A title button
+      // left on an older wallet where the nickname is now offered asks for consent instead.
+      if (from === 'title' && this.bot.nicknames.offered(viewer.guildId)) return this.sosse(i, viewer, 'sosse', []);
       const claim = this.app.economy.claimRelief(viewer.guildId, viewer.userId, from === 'title');
-      if (from === 'title' && this.bot.nicknames?.offered(viewer.guildId)) {
-        return this.show(i, noticeScreen({
-          title: 'Relief received · +' + chips(claim.amount) + ' chips',
-          body: 'Your chips are in Wallet. You can also opt in to the **Sosse** nickname for the rest of your 30-minute title. This changes how your name appears across this Discord server.',
-          tone: 'gold',
-          buttons: [
-            button({ id: cid('eco', 'nickname', viewer.userId), label: 'Set my server nickname to Sosse' }),
-            button({ id: NAV.wallet, label: 'Back to wallet', emoji: ICONS.wallet }),
-          ],
-        }));
-      }
-      return this.show(i, withNote(await walletScreen(this.app, viewer), `### Relief received · +${chips(claim.amount)} chips`));
+      return this.show(i, withNote(await this.wallet(viewer), `### Relief received · +${chips(claim.amount)} chips${from === 'title' ? ' · you are **Sosse** on your casino profile' : ''}`));
     }
     if (action === 'passive') {
       const { amount } = this.app.economy.claimPassive(viewer.guildId, viewer.userId);
@@ -769,7 +796,7 @@ export class InteractionRouter {
       note = `### ✓ Daily reward: +${chips(claim.amount)} chips${claim.streak > 1 ? ` · ${claim.streak}-day streak!` : ''}`;
     }
     // Re-render the personal screen the button was on, with what was just collected.
-    const screen = from === 'wallet' ? await walletScreen(this.app, viewer) : from === 'rewards' ? rewardsScreen(this.app, viewer) : await homeScreen(this.app, viewer);
+    const screen = from === 'wallet' ? await this.wallet(viewer) : from === 'rewards' ? rewardsScreen(this.app, viewer) : await homeScreen(this.app, viewer);
     return this.show(i, note ? withNote(screen, note) : screen);
   }
 
@@ -805,7 +832,7 @@ export class InteractionRouter {
     }
     const entry = this.app.economy.gift(viewer.guildId, viewer.userId, offer.recipientId, offer.amount, arg);
     this.giftOffers.delete(arg);
-    return this.show(i, withNote(await walletScreen(this.app, viewer), `### Gift sent · ${chips(-entry.amount)} chips`));
+    return this.show(i, withNote(await this.wallet(viewer), `### Gift sent · ${chips(-entry.amount)} chips`));
   }
 
   // ───────────────────────────── tables (finding / creating / joining) ─────────────────────────────
@@ -1236,6 +1263,16 @@ export class InteractionRouter {
         // Read-only review of this server's transfers (admins only, checked above).
         arm('update');
         return this.show(i, unusualTransfersScreen(this.app, viewer.guildId));
+      case 'sosse':
+      case 'sosseretry': {
+        // Sosse nicknames: permission and role checks, and what is waiting to be restored.
+        arm('update');
+        const nicknames = this.bot.nicknames;
+        const retried = action === 'sosseretry' ? await nicknames.retryNow(viewer.guildId) : null;
+        return this.show(i, sosseAdminScreen(this.app, viewer.guildId, nicknames.approvedGuild === viewer.guildId,
+          await nicknames.serverStatus(viewer.guildId), nicknames.leases(viewer.guildId),
+          retried === null ? undefined : `✅ Retried ${retried} restoration${retried === 1 ? '' : 's'}.`));
+      }
       case 'close':
         arm('update');
         await this.app.blackjack.closeTable(this.table(viewer, args[0] ?? '').record.id, 'closed by an admin', { force: true });

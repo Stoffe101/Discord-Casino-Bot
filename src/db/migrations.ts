@@ -370,4 +370,31 @@ export const MIGRATIONS: readonly Migration[] = [
       DROP TABLE passive_rebalance;
     `,
   },
+  {
+    id: 8,
+    name: 'sosse_nickname_lifecycle',
+    sql: /* sql */ `
+      -- The Sosse nickname lifecycle (src/domain/sosse-nicknames.ts). Columns are only added, so a
+      -- row written by an earlier build stays valid: it is treated as an applied nickname to restore.
+      --   nickname      the temporary nickname that was applied (always 'Sosse')
+      --   state         pending  = saved before the Discord request; whether it landed is not known yet
+      --                 applied  = Discord confirmed the change
+      --                 refused  = Discord refused it; nothing to restore (kept until expires_at)
+      --                 failing  = restoration failed; retried at retry_at with backoff
+      --                 abandoned = restoration retried for 7 days without success (admins can retry)
+      --   relief_ref    the relief ledger entry the player claimed with this nickname
+      --   consented_at  when the player confirmed the Sosse option
+      --   applied_at    when Discord confirmed the change
+      --   attempts / last_error  restoration attempts so far and the most recent failure
+      ALTER TABLE relief_nicknames ADD COLUMN nickname TEXT NOT NULL DEFAULT 'Sosse';
+      ALTER TABLE relief_nicknames ADD COLUMN state TEXT NOT NULL DEFAULT 'applied'
+        CHECK (state IN ('pending', 'applied', 'refused', 'failing', 'abandoned'));
+      ALTER TABLE relief_nicknames ADD COLUMN relief_ref TEXT;
+      ALTER TABLE relief_nicknames ADD COLUMN consented_at INTEGER;
+      ALTER TABLE relief_nicknames ADD COLUMN applied_at INTEGER;
+      ALTER TABLE relief_nicknames ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE relief_nicknames ADD COLUMN last_error TEXT;
+      CREATE INDEX relief_nicknames_due ON relief_nicknames (expires_at);
+    `,
+  },
 ];

@@ -167,7 +167,7 @@ export class CasinoBot {
   readonly timing: BotTiming;
   readonly restMetrics = new RestMetrics();
   readonly animations: boolean;
-  readonly nicknames: SosseNicknames | null;
+  readonly nicknames: SosseNicknames;
 
   constructor(
     readonly app: CasinoApp,
@@ -186,10 +186,17 @@ export class CasinoBot {
     // Test mode: every outgoing request passes the allowlist check first (outermost, so refused
     // requests never reach the network or the metrics).
     this.guard?.install(this.client.rest);
-    // Outside test mode the service always exists, so pending restorations still run when the
-    // approved server is unset or changed; with no approved server ('') nicknames are never offered.
-    this.nicknames = this.guard ? null
-      : new SosseNicknames(app, options.nicknameGuildId ?? '', options.nicknameMembers ?? discordNicknameMembers(this.client));
+    // The service always exists, so pending restorations still run when the approved server is
+    // unset or changed; with no approved server ('') new Sosse nicknames are never offered. Under
+    // the channel guard, member edits pass only when the lifecycle record authorizes them.
+    this.nicknames = new SosseNicknames(app, options.nicknameGuildId ?? '', options.nicknameMembers ?? discordNicknameMembers(this.client));
+    if (this.guard) {
+      if (this.nicknames.approvedGuild && this.nicknames.approvedGuild !== this.guard.allow.guildId) {
+        throw new Error('CASINO_NICKNAME_GUILD_ID must be the guarded casino server (CASINO_GUILD_ID)');
+      }
+      const nicknames = this.nicknames;
+      this.guard.authorizeNicknames((guildId, userId, nick) => nicknames.authorizes(guildId, userId, nick));
+    }
     const guard = this.guard;
     this.tablePanels = new PanelSync<RenderHint>({
       name: 'table',
@@ -382,7 +389,8 @@ export class CasinoBot {
       setInterval(() => this.logMetrics(), 10 * 60_000),
     );
     this.auditBooks();
-    if (this.nicknames) this.track(this.nicknames.restoreDue());
+    // Nicknames that expired while the bot was offline are restored now; then the expiry timer.
+    this.track(this.nicknames.start());
   }
 
   private async maintenance(): Promise<void> {
@@ -403,7 +411,7 @@ export class CasinoBot {
         await this.app.poker.sweepIdle();
       });
       await step('close reconciliation', () => this.reconcileClosedTables());
-      await step('nickname restoration', async () => this.nicknames?.restoreDue());
+      await step('nickname restoration', () => this.nicknames.restoreDue());
       // Casino events: open due event tables, call off under-subscribed events (event-tables.ts).
       await step('event tables', () => openDueEventTables(this.app, this));
     } finally {
@@ -454,6 +462,7 @@ export class CasinoBot {
   async stop(): Promise<void> {
     if (this.stopping) return;
     this.stopping = true;
+    this.nicknames.stop();
     if (this.firstSweep) clearTimeout(this.firstSweep);
     if (this.tidySweep) clearTimeout(this.tidySweep);
     for (const t of this.intervals) clearInterval(t);

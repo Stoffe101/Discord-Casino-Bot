@@ -1,6 +1,6 @@
 import type { Database } from '../../db/database.js';
 import type { Clock } from '../../core/clock.js';
-import { DAY, HOUR, previousUtcDayKey, startOfUtcDay, utcDayKey } from '../../core/clock.js';
+import { DAY, HOUR, MINUTE, previousUtcDayKey, startOfUtcDay, utcDayKey } from '../../core/clock.js';
 import { InsufficientFundsError, UserError } from '../../core/errors.js';
 import { newId } from '../../core/random.js';
 import type { GuildSettings } from '../../config/settings.js';
@@ -96,6 +96,18 @@ export type ReliefStatus =
   | { eligible: false; reason: 'disabled' | 'funds' | 'rewards' | 'cooldown' | 'recent_gift'; nextAt?: number };
 
 export const MIN_GIFT = 10;
+
+/** Why a player cannot claim relief right now, as the message they see. */
+export function reliefError(reason: Extract<ReliefStatus, { eligible: false }>['reason']): UserError {
+  const guidance = {
+    disabled: 'The relief fund is closed.',
+    funds: 'Relief is available when you cannot afford any open game and have no committed chips.',
+    rewards: 'Collect the passive income or daily reward in your wallet first.',
+    cooldown: 'You recently received relief. Check your wallet for the next eligible time.',
+    recent_gift: 'Relief is available 24 hours after your last outgoing gift.',
+  };
+  return new UserError(guidance[reason], 'relief_unavailable', 'Emerald Relief Fund');
+}
 
 export interface WalletView {
   balance: number;
@@ -249,25 +261,23 @@ export class EconomyService {
     return { eligible: true, amount: settings.reliefAmount, titleOffered: settings.reliefTitle };
   }
 
-  claimRelief(guildId: string, userId: string, withTitle: boolean): LedgerRow {
+  /**
+   * Pay relief once per cooldown. `withTitle`: the player took it as Sosse, so the casino title
+   * lasts until `titleUntil` (default: the server's Sosse duration from now). The Sosse nickname
+   * (sosse-nicknames.ts) calls this inside its own transaction, so the chips and the nickname
+   * record are written together; it is the only relief payment there is.
+   */
+  claimRelief(guildId: string, userId: string, withTitle: boolean, titleUntil?: number): LedgerRow {
     return this.db.transaction(() => {
       const status = this.reliefStatus(guildId, userId);
-      if (!status.eligible) {
-        const guidance = {
-          disabled: 'The relief fund is closed.',
-          funds: 'Relief is available when you cannot afford any open game and have no committed chips.',
-          rewards: 'Collect the passive income or daily reward in your wallet first.',
-          cooldown: 'You recently received relief. Check your wallet for the next eligible time.',
-          recent_gift: 'Relief is available 24 hours after your last outgoing gift.',
-        };
-        throw new UserError(guidance[status.reason], 'relief_unavailable', 'Emerald Relief Fund');
-      }
+      if (!status.eligible) throw reliefError(status.reason);
       const now = this.clock.now();
       const entry = this.applyDelta(guildId, userId, {
         delta: status.amount, reservedDelta: 0, type: 'emergency_relief', key: `relief:${now}`, memo: 'Emerald Relief Fund',
       });
       if (withTitle && status.titleOffered) {
-        this.db.run('UPDATE players SET relief_title_until = ? WHERE guild_id = ? AND user_id = ?', [now + HOUR / 2, guildId, userId]);
+        const until = titleUntil ?? now + this.settings(guildId).economy.sosseMinutes * MINUTE;
+        this.db.run('UPDATE players SET relief_title_until = ? WHERE guild_id = ? AND user_id = ?', [until, guildId, userId]);
       }
       return entry;
     });

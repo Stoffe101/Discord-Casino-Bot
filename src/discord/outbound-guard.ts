@@ -27,7 +27,12 @@ import type { Logger } from '../core/logger.js';
  *   /webhooks/{appId}/{token}/…               only for admitted interactions (replies, follow-ups)
  *   /applications/{appId}/guilds/{allowedGuild}/commands…   command registration for the guild
  *   /applications/…, /users/{id}, /gateway…   GET only
- *   /guilds/{allowedGuild}/…                  GET only
+ *   /guilds/{allowedGuild}/…                  GET only, except:
+ *   /guilds/{allowedGuild}/members/{user}     PATCH with exactly { nick } — only what the Sosse nickname
+ *                                             lifecycle authorizes (authorizeNicknames): `Sosse` for a member
+ *                                             whose consented relief claim was just saved, or that member's
+ *                                             saved original nickname. Never the bot itself, roles, voice,
+ *                                             timeouts or any other member field.
  * Everything else (other channels and their threads, DMs, reactions, pins, deleting threads,
  * channel or server settings, global commands, other servers) is refused before it reaches the
  * network, as is any payload that could ping someone.
@@ -69,6 +74,11 @@ const INTERACTION_TTL_MS = 15 * 60_000;
 const SNOWFLAKE = /^\d{15,22}$/;
 const THREAD_TYPES = new Set([11, 12]); // public and private threads (not announcement threads)
 const THREAD_PATCH_KEYS = new Set(['archived', 'locked', 'auto_archive_duration']);
+/** Discord's nickname length limit. */
+const MAX_NICKNAME = 32;
+
+/** Decides a nickname change: null = allowed, otherwise the reason (SosseNicknames.authorizes). */
+export type NicknameAuthority = (guildId: string, userId: string, nick: string | null) => string | null;
 
 export class OutboundBlockedError extends Error {
   readonly code = 'OUTBOUND_BLOCKED';
@@ -106,6 +116,7 @@ export class OutboundGuard {
   private readonly deletable = new Set<string>();
   /** Threads verified to be children of the allowlisted channel in the allowlisted server. */
   private readonly threads = new Set<string>();
+  private nicknameAuthority: NicknameAuthority | null = null;
   readonly blocked: BlockedRequest[] = [];
   blockedCount = 0;
   allowedCount = 0;
@@ -167,6 +178,15 @@ export class OutboundGuard {
     this.prune();
     this.admitted.set(candidate.id, { token: candidate.token, expiresAt: this.now() + INTERACTION_TTL_MS });
     return true;
+  }
+
+  /**
+   * The Sosse nickname lifecycle's narrow exception: nickname edits of single members in the
+   * allowlisted server, each decided by `authority` against the persisted lifecycle record.
+   * Without it every member edit is refused.
+   */
+  authorizeNicknames(authority: NicknameAuthority): void {
+    this.nicknameAuthority = authority;
   }
 
   /** Permit deleting one specific message (e.g. a message this session created). */
@@ -250,7 +270,9 @@ export class OutboundGuard {
       }
       case 'guilds':
         if (s[1] !== this.allow.guildId) return 'server is not allowlisted';
-        return read ? null : 'server settings may not be changed';
+        if (read) return null;
+        if (method === 'PATCH' && s[2] === 'members' && s.length === 4) return this.nicknameViolation(s[3]!, body);
+        return 'server settings may not be changed';
       case 'users':
         if (!read) return 'opening DMs or changing users is not allowed';
         return s.length === 2 ? null : 'only user profiles may be read (no DM or server lists)';
@@ -259,6 +281,18 @@ export class OutboundGuard {
       default:
         return `route /${s[0] ?? ''} is not allowlisted`;
     }
+  }
+
+  /** PATCH /guilds/{allowed}/members/{user}: only a nickname the Sosse lifecycle authorizes. */
+  private nicknameViolation(userId: string, body: unknown): string | null {
+    if (!SNOWFLAKE.test(userId) || userId === this.allow.applicationId) return 'only a single member’s nickname may be changed (not the bot’s own)';
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return 'member edits need a JSON body with only a nickname';
+    const keys = Object.keys(body);
+    if (keys.length !== 1 || keys[0] !== 'nick') return `only the nickname may be changed (not ${keys.filter((k) => k !== 'nick').join(', ') || 'an empty edit'})`;
+    const nick = (body as { nick: unknown }).nick;
+    if (nick !== null && (typeof nick !== 'string' || nick.length === 0 || nick.length > MAX_NICKNAME)) return 'invalid nickname';
+    if (!this.nicknameAuthority) return 'nickname changes are not enabled';
+    return this.nicknameAuthority(this.allow.guildId, userId, nick);
   }
 
   private channelViolation(method: string, s: string[], body: unknown): string | null {

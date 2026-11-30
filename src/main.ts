@@ -57,6 +57,11 @@ async function main(): Promise<void> {
   } catch (error) {
     throw new ConfigError(error instanceof Error ? error.message : String(error));
   }
+  // The real Sosse nickname is authorized for one server; with the channel guard it must be the
+  // guarded server (the guard refuses member edits anywhere else).
+  if (allowlist && env.nicknameGuildId && env.nicknameGuildId !== allowlist.guildId) {
+    throw new ConfigError(`CASINO_NICKNAME_GUILD_ID must be the guarded casino server (${allowlist.mode === 'production' ? 'CASINO_GUILD_ID' : 'CASINO_TEST_GUILD_ID'})`);
+  }
   try {
     // Held by the operating system: released automatically when this process ends, however it ends.
     lock = await acquireInstanceLock(env.databasePath);

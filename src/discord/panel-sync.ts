@@ -66,6 +66,28 @@ function openForPanel(c: Carrier): boolean {
   return !c.deferred && !c.replied && !answers.has(c);
 }
 
+/**
+ * When each interaction reached the bot, by this machine's clock. An interaction's age is measured
+ * from here rather than from Discord's timestamp (`createdTimestamp`): with the host clock a few
+ * seconds ahead of Discord's (an unsynchronised Windows clock was 3 s ahead), every click looked
+ * expired, so it was acknowledged empty and each frame went out as an extra message edit; with the
+ * clock behind, a click would never look old enough for its safety acknowledgement.
+ */
+const receivedAt = new WeakMap<object, number>();
+/** Discord's interaction window starts before the bot sees the click: allow for the trip. */
+const TRANSIT_ALLOWANCE_MS = 200;
+
+/** Note that an interaction has just arrived (the router calls this first; panels as a fallback). */
+export function noteReceived(interaction: object): void {
+  if (!receivedAt.has(interaction)) receivedAt.set(interaction, Date.now());
+}
+
+/** How long ago Discord created this interaction, as far as this machine's clock can tell. */
+function carrierAge(carrier: Carrier): number {
+  const seen = receivedAt.get(carrier);
+  return seen === undefined ? Date.now() - carrier.createdTimestamp : Date.now() - seen + TRANSIT_ALLOWANCE_MS;
+}
+
 const ACK_SAFETY_MS = 2_200;
 /** Every animation frame stays on screen at least this long, however slow the send was. */
 export const MIN_FRAME_HOLD_MS = 180;
@@ -93,6 +115,7 @@ export class PanelSync<Hint = unknown> {
     if (!slot.pending) slot.pending = { hint, carriers: [] };
     else if (hint !== undefined && (slot.pending.hint === undefined || this.options.frames?.(key, hint))) slot.pending.hint = hint;
     if (carrier) {
+      noteReceived(carrier);
       slot.pending.carriers.push(carrier);
       this.armSafetyAck(carrier);
     }
@@ -122,7 +145,7 @@ export class PanelSync<Hint = unknown> {
   }
 
   private armSafetyAck(carrier: Carrier): void {
-    const wait = Math.max(0, ACK_SAFETY_MS - (Date.now() - carrier.createdTimestamp));
+    const wait = Math.max(0, ACK_SAFETY_MS - carrierAge(carrier));
     setTimeout(() => {
       if (!openForPanel(carrier)) return;
       const ack = carrier.deferUpdate();
@@ -252,7 +275,7 @@ export class PanelSync<Hint = unknown> {
       this.options.logger.error(`${this.options.name} render failed`, { key, error });
     }
     if (slot.retired) return 'skip';
-    const fresh = carriers.filter((c) => openForPanel(c) && Date.now() - c.createdTimestamp < CARRIER_MAX_AGE_MS);
+    const fresh = carriers.filter((c) => openForPanel(c) && carrierAge(c) < CARRIER_MAX_AGE_MS);
     const chosen = screen ? fresh.at(-1) : undefined;
     for (const c of carriers) {
       if (c !== chosen && openForPanel(c)) {

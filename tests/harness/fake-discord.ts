@@ -147,6 +147,8 @@ export class FakeDiscord {
   latencyMs = 0;
   /** When true, keep image bytes and a timeline of every message change (recordings). */
   recording = false;
+  /** Discord's clock relative to the bot host's (interaction ids carry it). -3000: the host is 3 s ahead. */
+  discordClockOffsetMs = 0;
   readonly timeline: TimelineEntry[] = [];
   /** Fault injection: return an error result for matching requests. */
   fault: ((method: string, route: string) => Result | null) | null = null;
@@ -433,7 +435,7 @@ export class FakeDiscord {
   private base(user: FakeUser, channelId: string, kind: InteractionRecord['kind'], customId: string | null, source: FakeMessage | null) {
     const channel = this.channels.get(channelId);
     if (!channel) throw new Error(`no channel ${channelId}`);
-    const id = snowflake();
+    const id = snowflake(Date.now() + this.discordClockOffsetMs);
     // Real tokens are opaque base64 strings; webhook routes and callbacks both carry them.
     const token = Buffer.from(`interaction:${id}:${randomBytes(24).toString('hex')}`).toString('base64url');
     const rec: InteractionRecord = { id, token, kind, userId: user.id, channelId, customId, createdAt: Date.now(), ackedAt: null, callbacks: [], source, original: null, followUps: [], modal: null, errors: [] };

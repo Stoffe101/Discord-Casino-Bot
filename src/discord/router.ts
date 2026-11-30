@@ -58,7 +58,7 @@ import type { ModalSpec } from '../ui/kit.js';
 import type { CasinoBot } from './bot.js';
 import { PokerInteractions } from './poker-interactions.js';
 import { pokerRulesScreen } from '../ui/screens/poker.js';
-import { MIN_FRAME_HOLD_MS, answeringBy, markAnswering, type Carrier } from './panel-sync.js';
+import { MIN_FRAME_HOLD_MS, answeringBy, markAnswering, noteReceived, type Carrier } from './panel-sync.js';
 import { DISCORD_ERRORS, canKeepAttachments, createOptions, discordErrorCode, editOptions, replyOptions, type ExistingAttachment } from './payload.js';
 
 type Component = ButtonInteraction | AnySelectMenuInteraction;
@@ -110,6 +110,7 @@ export class InteractionRouter {
 
   async handle(interaction: Interaction): Promise<void> {
     if (this.seen.has(interaction.id)) return; // duplicate delivery
+    noteReceived(interaction); // its age is measured from now, not from Discord's clock (panel-sync.ts)
     this.seen.set(interaction.id, Date.now());
     if (this.seen.size > 1000) this.seen.delete(this.seen.keys().next().value!);
     if (!interaction.isRepliable()) {

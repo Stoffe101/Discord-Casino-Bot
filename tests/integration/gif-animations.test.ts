@@ -89,6 +89,26 @@ describe('animated GIFs', () => {
     expect(h.app.economy.reconcile()).toEqual([]);
   }, 30_000);
 
+  it('with the host clock seconds off Discord’s, clicks are still answered with their frame', async () => {
+    // Interaction age used to come from Discord's timestamp: a host 3 s ahead (an unsynchronised
+    // Windows clock) saw every click as expired, acknowledged it empty and sent frames as extra edits.
+    for (const offset of [-3_000, 3_000]) {
+      h = new CasinoHarness({ allowThreads: true, animations: true });
+      h.fd.discordClockOffsetMs = offset;
+      const alex = h.user('Alex');
+      await h.openBlackjack(alex);
+      const tableId = h.app.blackjack.tableOfUser(h.guildId, alex.id)!.record.id;
+      // Alex 10+6 against 5+9; the hit is a 2 (18), so play goes on.
+      await h.app.blackjack.debugSetShoe(tableId, ['TS', '5C', '6D', '9H', '2C'] as Card[]);
+      await h.click(alex, h.tablePanel(tableId), '25');
+      await h.advance(SOLO_DEAL_DELAY_MS);
+      const hit = await h.click(alex, h.tablePanel(tableId), 'Hit');
+      expect(hit.callbacks).toEqual([7]); // the click itself carries the new frame
+      expect(h.fd.problems).toEqual([]);
+      await h.close();
+    }
+  }, 30_000);
+
   it('spins roulette, slots and the coin as GIFs before the result', async () => {
     h = new CasinoHarness({ animations: true });
     h.fd.recording = true;

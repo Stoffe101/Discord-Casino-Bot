@@ -11,7 +11,8 @@ import { ManualClock } from '../src/core/clock.js';
 import { silentLogger } from '../src/core/logger.js';
 import { ManualScheduler } from '../src/core/scheduler.js';
 import { Database, openDatabase } from '../src/db/database.js';
-import { backupFileName, checkDatabaseFile, createBackup, listBackups, parseBackupName, planRetention, pruneBackups, type BackupFile } from '../src/ops/backups.js';
+import { DatabaseSync } from 'node:sqlite';
+import { backupFileName, checkDatabaseFile, createBackup, listBackups, parseBackupName, planRetention, pruneBackups, removeOrphanedSideFiles, type BackupFile } from '../src/ops/backups.js';
 
 const G = '300000000000000001';
 const cleanup: Array<() => unknown> = [];
@@ -75,6 +76,31 @@ describe('verified backups', () => {
     }
   });
 
+  it('a backup is one self-contained file: no -wal/-shm side files are left in the folder (v1.0.1)', async () => {
+    const dir = tempDir();
+    const { db, app } = casino(join(dir, 'live.db'));
+    app.economy.ensurePlayer(G, 'ana', 'Ana');
+    const backups = join(dir, 'backups');
+    const first = await createBackup(db.raw, backups, 'auto', new Date('2026-12-01T06:00:00Z'));
+    await createBackup(db.raw, backups, 'pre-upgrade', new Date('2026-12-01T06:00:01Z'));
+    expect(readdirSync(backups).sort()).toEqual([
+      'casino-auto-20261201-060000.db', 'casino-auto-20261201-060000.db.json',
+      'casino-pre-upgrade-20261201-060001.db', 'casino-pre-upgrade-20261201-060001.db.json',
+    ]);
+    // Rollback-journal mode, so even a later read-only check creates no side files.
+    const probe = new DatabaseSync(first.file, { readOnly: true });
+    expect((probe.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode).toBe('delete');
+    probe.close();
+    checkDatabaseFile(first.file);
+    expect(readdirSync(backups)).toHaveLength(4);
+    // The live database is untouched (still WAL), and a restored copy runs in WAL again.
+    expect(db.get<{ journal_mode: string }>('PRAGMA journal_mode')!.journal_mode).toBe('wal');
+    copyFileSync(first.file, join(dir, 'restored.db'));
+    const restored = casino(join(dir, 'restored.db'));
+    expect(restored.db.get<{ journal_mode: string }>('PRAGMA journal_mode')!.journal_mode).toBe('wal');
+    expect(restored.app.economy.getPlayer(G, 'ana')).toBeTruthy();
+  });
+
   it('a damaged backup is refused and leaves nothing behind', () => {
     const dir = tempDir();
     const broken = join(dir, 'broken.db');
@@ -84,6 +110,47 @@ describe('verified backups', () => {
     db.migrate();
     db.close();
     expect(checkDatabaseFile(join(dir, 'ok.db'))).toMatchObject({ ok: true, players: 0 });
+  });
+});
+
+describe('side files left by v1.0.0 backups', () => {
+  it('removes them only when safe: no backup in progress under that name and an empty WAL', () => {
+    const dir = tempDir();
+    const old = 'casino-auto-20261130-211031.db';
+    const writing = 'casino-auto-20261201-000000.db';
+    const busy = 'casino-manual-20261201-010000.db';
+    writeFileSync(join(dir, old), 'backup');
+    writeFileSync(join(dir, `${old}.json`), '{}');
+    writeFileSync(join(dir, `${old}.partial-wal`), '');
+    writeFileSync(join(dir, `${old}.partial-shm`), Buffer.alloc(32_768));
+    // A backup being written right now: its side files belong to a live connection.
+    writeFileSync(join(dir, `${writing}.partial`), 'copying');
+    writeFileSync(join(dir, `${writing}.partial-wal`), '');
+    writeFileSync(join(dir, `${writing}.partial-shm`), Buffer.alloc(32_768));
+    // A WAL with content is never thrown away, nor the index beside it.
+    writeFileSync(join(dir, `${busy}.partial-wal`), Buffer.alloc(4_096, 1));
+    writeFileSync(join(dir, `${busy}.partial-shm`), Buffer.alloc(32_768));
+    // Not ours: the live database's own side files and anything unrelated.
+    for (const other of ['casino.db-wal', 'casino.db-shm', 'notes.txt']) writeFileSync(join(dir, other), 'x');
+    expect(removeOrphanedSideFiles(dir).sort()).toEqual([`${old}.partial-shm`, `${old}.partial-wal`]);
+    expect(readdirSync(dir).sort()).toEqual([
+      old, `${old}.json`,
+      `${busy}.partial-shm`, `${busy}.partial-wal`,
+      'casino.db-shm', 'casino.db-wal',
+      `${writing}.partial`, `${writing}.partial-shm`, `${writing}.partial-wal`,
+      'notes.txt',
+    ].sort());
+    expect(removeOrphanedSideFiles(dir)).toEqual([]);
+  });
+
+  it('the automatic prune clears them, and an index left without its WAL', () => {
+    const dir = tempDir();
+    const name = backupFileName('auto', new Date());
+    writeFileSync(join(dir, name), 'x');
+    writeFileSync(join(dir, `${name}.json`), '{}');
+    writeFileSync(join(dir, `${name}.partial-shm`), Buffer.alloc(32_768));
+    expect(pruneBackups(dir)).toEqual([`${name}.partial-shm`]);
+    expect(readdirSync(dir).sort()).toEqual([name, `${name}.json`].sort());
   });
 });
 

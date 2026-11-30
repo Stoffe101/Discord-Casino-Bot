@@ -21,8 +21,16 @@ if ($Enable) { Enable-ScheduledTask -TaskName $name | Out-Null; Write-Host "Enab
 $supervisor = Join-Path $paths.Scripts 'run-casino.ps1'
 if (-not (Test-Path -LiteralPath $supervisor)) { throw "Missing $supervisor" }
 $user = "$env:USERDOMAIN\$env:USERNAME"
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory $paths.Root `
-    -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$supervisor`" -Root `"$($paths.Root)`""
+$psArguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$supervisor`" -Root `"$($paths.Root)`""
+# No console window at all: powershell.exe started directly by the task gets a visible console that
+# only hides itself after it has started, a flash that can pull a fullscreen game out of focus.
+# Windows' console host in headless mode (Windows 10 1903 and later) never creates that window.
+$conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+if ((Test-Path -LiteralPath $conhost) -and [Environment]::OSVersion.Version.Build -ge 18362) {
+    $action = New-ScheduledTaskAction -Execute $conhost -WorkingDirectory $paths.Root -Argument "--headless powershell.exe $psArguments"
+} else {
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory $paths.Root -Argument $psArguments
+}
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $trigger.Delay = 'PT30S' # after the desktop (and other bots) have started
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `

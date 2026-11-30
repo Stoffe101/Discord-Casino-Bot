@@ -781,9 +781,20 @@ export class InteractionRouter {
   private async claimReward(i: Component, viewer: Viewer, action: string, from: string): Promise<void> {
     let note: string | null = null;
     if (action === 'relief') {
-      // 'title' is the title-only Sosse option (servers without the real nickname). A title button
-      // left on an older wallet where the nickname is now offered asks for consent instead.
-      if (from === 'title' && this.bot.nicknames.offered(viewer.guildId)) return this.sosse(i, viewer, 'sosse', []);
+      // No name, no chips: where the real Sosse nickname is offered, relief is paid only as Sosse.
+      // The plain claim goes through only for a player Discord won't let the casino rename (the
+      // server owner, a role at or above the casino's, a missing permission) or one who is still
+      // Sosse from an earlier claim. Everyone else, including any old or forged plain button, gets
+      // the consent screen. 'title' is the title-only option of servers without the nickname.
+      if (this.bot.nicknames.offered(viewer.guildId)) {
+        const relief = this.app.economy.reliefStatus(viewer.guildId, viewer.userId);
+        if (!relief.eligible) throw reliefError(relief.reason);
+        const offer = await this.bot.nicknames.offer(viewer.guildId, viewer.userId);
+        if (offer.available || offer.reason === 'unreachable') {
+          return this.show(i, sosseConsentScreen(viewer, relief.amount, offer, this.app.clock.now(),
+            offer.available ? '-# Relief in this server comes with the name.' : undefined));
+        }
+      }
       const claim = this.app.economy.claimRelief(viewer.guildId, viewer.userId, from === 'title');
       return this.show(i, withNote(await this.wallet(viewer), `### Relief received · +${chips(claim.amount)} chips${from === 'title' ? ' · you are **Sosse** on your casino profile' : ''}`));
     }

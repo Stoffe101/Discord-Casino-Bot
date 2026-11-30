@@ -24,12 +24,15 @@ Chips can't be bought, sold or cashed out and have no value outside the casino.
 - **Chip gifts** between friends (accounts at least a day old, daily limit), table discovery, "My
   table", private tables, casino activity and big-win highlights in the lobby.
 - **The Broke Boy Buy-in:** a player who is out of chips can claim the Emerald Relief Fund (50 chips,
-  once every 24 hours) normally, or **as Sosse**: after a consent screen that says exactly what
-  happens, their real nickname in this server becomes `Sosse` for one hour (everyone sees it: chat,
-  voice channels, the member list), and their exact previous nickname, or none, comes back by
-  itself. Their Discord username never changes. Nothing is announced and nobody is pinged; a
-  nickname they change themselves during the hour is left alone. Admins can switch it off and set
-  the duration (5 minutes to 24 hours); nicknames already changed are still restored.
+  once every 24 hours), but only **as Sosse**: no name, no chips. After a consent screen that says
+  exactly what happens, their real nickname in this server becomes `Sosse` for one hour (everyone
+  sees it: chat, voice channels, the member list), and their exact previous nickname, or none,
+  comes back by itself. Their Discord username never changes. Nothing is announced and nobody is
+  pinged; a nickname they change themselves during the hour is left alone. A player Discord won't
+  let the bot rename (the server owner, or anyone whose highest role is at or above the bot's) gets
+  the chips without the name. Admins can switch the nickname off (relief is then ordinary, with an
+  optional casino title) and set the duration (5 minutes to 24 hours); nicknames already changed
+  are still restored.
 
 ## Economy and progression
 

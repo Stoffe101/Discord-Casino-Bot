@@ -57,15 +57,18 @@ describe('Broke Boy Buy-in: the Sosse nickname', () => {
     const alice = h.user('Alice');
     const wallet = h.seen(await h.slash(alice, 'wallet'))!;
     expect(h.text(wallet)).toContain('The Broke Boy Buy-in');
-    expect(h.text(wallet)).toContain('Dare to be Sosse?');
-    expect(h.enabled(wallet)).toEqual(expect.arrayContaining(['Claim 50 & become Sosse', 'Claim 50 chips']));
+    expect(h.text(wallet)).toContain('No name, no chips.');
+    // No name, no chips: the Sosse claim is the only relief button in this server.
+    expect(h.enabled(wallet)).toContain('Claim 50 & become Sosse');
+    expect(h.enabled(wallet)).not.toContain('Claim 50 chips');
     const screen = h.seen(await h.click(alice, wallet, 'Claim 50 & become Sosse'))!;
     const text = h.text(screen);
     expect(text).toContain('real Discord nickname in this server');
     expect(text).toContain('**1 hour**');
     expect(text).toContain('your usual name (no server nickname)');
     expect(text).toContain('never your Discord username');
-    expect(h.enabled(screen)).toEqual(['Claim 50 chips & become Sosse', 'Claim normally', 'Back to Wallet']);
+    expect(text).toContain('No name, no chips');
+    expect(h.enabled(screen)).toEqual(['Claim 50 chips & become Sosse', 'Back to Wallet']);
     // Nothing happens before the player confirms.
     expect(h.balance(alice)).toBe(0);
     expect(h.fd.nickWrites).toEqual([]);
@@ -107,18 +110,38 @@ describe('Broke Boy Buy-in: the Sosse nickname', () => {
     expect(h.fd.users.get(alice.id)!.nick).toBe(original);
   });
 
-  it('ordinary relief never touches the nickname', async () => {
+  it('no name, no chips: a plain claim from a player who can be renamed pays nothing and shows the Sosse terms', async () => {
     const h = casino();
     const alice = h.user('Alice');
-    const screen = await consent(h, alice);
-    const after = h.seen(await h.click(alice, screen, 'Claim normally'))!;
-    expect(h.balance(alice)).toBe(50);
-    expect(h.text(after)).toContain('Relief received');
+    const wallet = h.seen(await h.slash(alice, 'wallet'))!;
+    // An old wallet's (or a forged) plain claim button.
+    h.fd.clickRaw(alice, wallet, 'eco:relief');
+    await h.settle();
+    const reply = h.text(h.seen(h.fd.interactions.get([...h.fd.interactions.keys()].at(-1)!)!));
+    expect(reply).toContain('Relief in this server comes with the name.');
+    expect(reply).toContain('No name, no chips');
+    expect(h.balance(alice)).toBe(0);
     expect(h.fd.nickWrites).toEqual([]);
     expect(leases(h)).toEqual([]);
   });
 
-  it('explains up front when Discord would not allow it, and offers plain relief: server owner, higher role, missing permission', async () => {
+  it('when Discord cannot be asked, a plain claim pays nothing either, and the player can try again', async () => {
+    const h = casino();
+    const alice = h.user('Alice');
+    const wallet = h.seen(await h.slash(alice, 'wallet'))!;
+    h.fd.fault = (method, route) => (method === 'GET' && route.includes('/members/') ? { status: 503, body: { message: 'Service Unavailable', code: 0 } } : null);
+    h.fd.clickRaw(alice, wallet, 'eco:relief');
+    await h.settle();
+    h.fd.fault = null;
+    const reply = h.seen(h.fd.interactions.get([...h.fd.interactions.keys()].at(-1)!)!);
+    expect(h.text(reply)).toContain('Discord did not answer');
+    expect(h.enabled(reply)).toEqual(['Try again', 'Back to Wallet']);
+    expect(h.balance(alice)).toBe(0);
+    const again = h.seen(await h.click(alice, reply, 'Try again'))!;
+    expect(h.enabled(again)).toEqual(['Claim 50 chips & become Sosse', 'Back to Wallet']);
+  });
+
+  it('players Discord won’t let the casino rename get the chips without the name: server owner, higher role, missing permission', async () => {
     let owner!: FakeUser;
     const cases: Array<[string, FakeDiscord, (h: CasinoHarness) => FakeUser, RegExp]> = [
       ['owner', server((fd, g) => { owner = fd.user('Owner'); fd.setOwner(g, owner); }), () => owner, /server owner/],
@@ -130,6 +153,7 @@ describe('Broke Boy Buy-in: the Sosse nickname', () => {
       const user = make(h);
       const screen = await consent(h, user);
       expect(h.text(screen)).toMatch(reason);
+      expect(h.text(screen)).toContain('your **50 chips** come without it');
       expect(h.enabled(screen)).toEqual(['Claim 50 chips', 'Back to Wallet']);
       // Even a confirm button sent anyway pays nothing and changes nothing.
       const forged = h.seen(await (async () => { h.fd.clickRaw(user, screen, `eco:sossego:${user.id}:60:${Math.floor(h.clock.now() / 1000)}`); await h.settle(); return h.fd.interactions.get([...h.fd.interactions.keys()].at(-1)!)!; })());

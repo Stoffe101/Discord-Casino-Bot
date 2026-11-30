@@ -194,9 +194,14 @@ work: Manage Nicknames, the bot's highest role, and the roles at or above it.
 
 ## Sosse nicknames (the Broke Boy Buy-in)
 
-A player who is out of chips can take relief "as Sosse": after a consent screen, their nickname in
-this server becomes `Sosse` for the Sosse duration (Economy setting, 60 minutes by default), and
-their exact previous nickname (or none) comes back automatically.
+A player who is out of chips gets relief only "as Sosse" (no name, no chips): after a consent
+screen, their nickname in this server becomes `Sosse` for the Sosse duration (Economy setting, 60
+minutes by default), and their exact previous nickname (or none) comes back automatically. A player
+Discord won't let the bot rename (the server owner, a highest role at or above the bot's) gets the
+relief without the name; the bot checks this with Discord at the moment of the claim, so moving the
+bot's role takes effect immediately. If Discord does not answer that check, nothing is paid and the
+player can try again. Where the nickname is switched off, relief is ordinary (with the optional
+casino title).
 
 - **Where:** only the server in `CASINO_NICKNAME_GUILD_ID`, and only while its admins have both
   Economy switches on (Sosse option, Sosse server nickname). Switching either off stops new

@@ -33,6 +33,7 @@ import { InteractionRouter } from './router.js';
 import { openDueEventTables } from './event-tables.js';
 import type { AdmissionCandidate, OutboundGuard } from './outbound-guard.js';
 import { tidyCasinoChannels } from './channel-tidy.js';
+import { splitsFinalDraw } from '../ui/screens/table-animation.js';
 
 /** The casino channel is tidied this long after startup, once panels and the lobby have settled. */
 const TIDY_DELAY_MS = 30_000;
@@ -199,7 +200,11 @@ export class CasinoBot {
         const snap = app.blackjack.peek(id);
         if (!snap) return null;
         // Animated GIF of the change (cards dealt / drawn / revealed, chips paid); still frames otherwise.
-        if (frame !== undefined && hint && this.animations) return this.checked(await blackjackPanel(app, snap, { animation: hint }));
+        // A draw that ended the round plays in two GIFs: the card first, then the dealer's turn.
+        if (frame !== undefined && hint && this.animations) {
+          const animationPart = splitsFinalDraw(hint) ? (frame === 0 ? 'draw' : 'reveal') : undefined;
+          return this.checked(await blackjackPanel(app, snap, { animation: hint, ...(animationPart ? { animationPart } : {}) }));
+        }
         return this.checked(await blackjackPanel(app, snap, tableFrame(frame, hint)));
       },
       // With animations: one GIF per change, then the final still. Without: still frames for the
@@ -207,7 +212,10 @@ export class CasinoBot {
       frames: (id, hint) => {
         const snap = app.blackjack.peek(id);
         if (!snap || !hint || !app.settings.get(snap.record.guildId).blackjack.dealerAnimation) return 0;
-        if (this.animations) return hint.kind === 'dealt' || hint.kind === 'drawn' || hint.kind === 'round_settled' ? 1 : 0;
+        if (this.animations) {
+          if (splitsFinalDraw(hint) && !snap.state.lastResult?.voided) return 2;
+          return hint.kind === 'dealt' || hint.kind === 'drawn' || hint.kind === 'round_settled' ? 1 : 0;
+        }
         if (hint.kind === 'dealt') return 1;
         if (hint.kind === 'round_settled') return (hint.dealt ? 1 : 0) + Math.min(hint.dealerSteps, 5);
         return 0;

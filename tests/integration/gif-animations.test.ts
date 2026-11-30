@@ -4,7 +4,7 @@
  * private view acts privately while the shared panel keeps up.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { ALL_IN_DEAL_DELAY_MS } from '../../src/tables/blackjack-table-service.js';
+import { ALL_IN_DEAL_DELAY_MS, SOLO_DEAL_DELAY_MS } from '../../src/tables/blackjack-table-service.js';
 import { COUNTDOWN_CUTOFF_MS } from '../../src/core/format.js';
 import type { Card } from '../../src/games/cards.js';
 import { basicStrategy } from '../../src/games/blackjack/strategy.js';
@@ -54,6 +54,37 @@ describe('animated GIFs', () => {
     expect(frames[0]!.text).toContain("Dealer's turn");
     expect(frames[0]!.text).not.toMatch(/won|lost|results/);
     expect(frames[1]!.text).toContain('results');
+    expect(h.fd.problems).toEqual([]);
+    expect(h.app.economy.reconcile()).toEqual([]);
+  }, 30_000);
+
+  it('a hit that ends the round shows the drawn card first, then the dealer’s turn, then the results', async () => {
+    h = new CasinoHarness({ allowThreads: true, animations: true });
+    h.fd.recording = true;
+    const alex = h.user('Alex');
+    await h.openBlackjack(alex);
+    const tableId = h.app.blackjack.tableOfUser(h.guildId, alex.id)!.record.id;
+    const panelId = h.tablePanel(tableId).id;
+    // Alex 10+6, dealer 5+9; the hit is a king: 26, the round ends on the draw.
+    await h.app.blackjack.debugSetShoe(tableId, ['TS', '5C', '6D', '9H', 'KD'] as Card[]);
+    await h.click(alex, h.tablePanel(tableId), '25');
+    await h.advance(SOLO_DEAL_DELAY_MS);
+    h.fd.timeline.length = 0;
+    const hit = await h.click(alex, h.tablePanel(tableId), 'Hit');
+    const frames = h.fd.timeline.filter((e) => e.messageId === panelId);
+    expect(kinds(frames)).toEqual(['gif', 'gif', 'png']);
+    expect(hit.callbacks).toEqual([7]); // the click itself carries the first GIF: the card
+    const controls = (i: number) => frames[i]!.buttons.map((b) => b.label).filter((l) => ['Hit', 'Stand', 'Double', '25'].includes(l ?? ''));
+    expect(frames[0]!.text).toContain('Alex draws a card');
+    expect(frames[0]!.text).not.toMatch(/bust|won|lost|results/i);
+    expect(controls(0)).toEqual([]);
+    expect(frames[1]!.text).toContain("Dealer's turn");
+    expect(frames[1]!.text).not.toMatch(/bust|won|lost|results/i);
+    expect(controls(1)).toEqual([]);
+    expect(frames[2]!.text).toContain('results');
+    // The card on its own is a short GIF, so it reaches the table well before the dealer's turn.
+    expect(frames[0]!.image!.data.length).toBeLessThan(frames[1]!.image!.data.length);
+    expect(isGif(frames[0]!.image!.data) && isGif(frames[1]!.image!.data)).toBe(true);
     expect(h.fd.problems).toEqual([]);
     expect(h.app.economy.reconcile()).toEqual([]);
   }, 30_000);

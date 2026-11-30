@@ -9,7 +9,7 @@ import { isMultiplayerLayout, renderTableSvg } from '../../render/table-image.js
 import { rulesFromSettings } from '../../tables/blackjack-table-service.js';
 import { buildTableView, describeTableForAlt } from '../../tables/table-view.js';
 import type { LastRoundResult, LogEntry, RenderHint, ResultSeat, TableSnapshot } from '../../tables/types.js';
-import { tableAnimation } from './table-animation.js';
+import { tableAnimation, type AnimationPart } from './table-animation.js';
 import { myHandSvg, type MyHandImage } from '../../render/hand-image.js';
 import { basicStrategy } from '../../games/blackjack/strategy.js';
 import { cid } from '../custom-id.js';
@@ -269,21 +269,22 @@ function seatSummary(state: TableSnapshot['state'], round: NonNullable<TableSnap
 export async function blackjackPanel(
   app: CasinoApp,
   snapshot: Readonly<TableSnapshot>,
-  options: { revealStep?: number; dealStep?: number; animation?: RenderHint } = {},
+  options: { revealStep?: number; dealStep?: number; animation?: RenderHint; animationPart?: AnimationPart } = {},
 ): Promise<Screen> {
   const { record, state } = snapshot;
   const rules = tableRules(app, snapshot);
   const view = buildTableView(snapshot, rules, options);
   const multiplayer = isMultiplayerLayout(view);
   // An animated frame carries a GIF (cards in motion); every other frame is a sharp static PNG.
-  const anim = options.animation ? await tableAnimation(app, snapshot, options.animation) : null;
+  const anim = options.animation ? await tableAnimation(app, snapshot, options.animation, options.animationPart) : null;
   const image = anim ? anim.file : await (async () => {
     const { key, png } = await app.images.render(renderTableSvg(view), 800);
     return { name: `table-${key}.png`, data: png };
   })();
   const fileName = image.name;
   // Alt text never runs ahead of an animation (screen readers would hear the result first).
-  const alt = anim?.mode === 'deal' ? 'Cards are being dealt' : anim?.mode === 'reveal' ? 'The dealer is playing' : describeTableForAlt(view);
+  const alt = anim?.mode === 'deal' ? 'Cards are being dealt' : anim?.mode === 'reveal' ? 'The dealer is playing'
+    : anim?.mode === 'finalDraw' ? 'A card is being drawn' : describeTableForAlt(view);
   const host = state.seats.find((s) => s.userId === record.ownerId)?.displayName;
   const header =
     `## ♠ ${escapeMarkdown(record.name)}${record.isPrivate ? ' 🔒' : ''}\n` +
@@ -296,13 +297,18 @@ export async function blackjackPanel(
   // the moment the cards are in, instead of waiting for the animation and then the still. A deal
   // that ends the hand at once (a dealer blackjack) keeps the outcome out of the text until it lands.
   const dealing = options.dealStep !== undefined || (anim?.mode === 'deal' && !state.round);
-  const revealing = options.revealStep !== undefined || anim?.mode === 'reveal';
+  const revealing = options.revealStep !== undefined || anim?.mode === 'reveal' || anim?.mode === 'finalDraw';
   // Animation frames show no controls and no activity log (the log already knows the outcome).
   const animating = dealing || revealing;
 
   if (dealing) {
     const players = view.seats.filter((s) => s.hands.length).map((s) => escapeMarkdown(s.name));
     parts.push(text(`### 🃏 Dealing hand ${view.roundNumber}\n-# Cards are going out to ${players.join(', ') || 'the table'}…`));
+  } else if (anim?.mode === 'finalDraw') {
+    // The card that ended a turn, on its own: nothing about the outcome until the dealer has played.
+    const drawer = options.animation?.kind === 'round_settled' ? options.animation.lastDraw?.userId : undefined;
+    const who = state.seats.find((s) => s.userId === drawer)?.displayName ?? 'A player';
+    parts.push(text(`### ${escapeMarkdown(who)} draws a card\n-# Then the dealer plays.`));
   } else if (revealing && state.lastResult && options.revealStep === undefined) {
     // The animated reveal: the outcome stays out of the text until the cards have landed.
     parts.push(text(`### Dealer's turn\nThe dealer turns over the hole card…`));

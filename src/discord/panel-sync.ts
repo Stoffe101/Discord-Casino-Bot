@@ -167,6 +167,7 @@ export class PanelSync<Hint = unknown> {
         const frames = this.options.frames?.(key, job.hint) ?? 0;
         const delay = typeof this.options.frameDelayMs === 'function' ? this.options.frameDelayMs(job.hint) : (this.options.frameDelayMs ?? 900);
         let interrupted = false;
+        let prepared: ReturnType<PanelSync<Hint>['renderFrame']> | undefined;
         for (let frame = 0; frame < frames && !interrupted; frame++) {
           // Never encode an animation that a newer change has already overtaken.
           if (this.superseded(key, slot)) {
@@ -174,11 +175,18 @@ export class PanelSync<Hint = unknown> {
             break;
           }
           const started = Date.now();
-          const hold = await this.renderAndSend(key, slot, frame, carriers, job.hint);
+          const hold = await this.renderAndSend(key, slot, frame, carriers, job.hint, prepared);
+          prepared = undefined;
           if (slot.retired) return;
           if (hold === 'skip') break; // preserve carriers for the authoritative still
           carriers = [];
           if (hold !== undefined) {
+            // While this GIF plays, render the next animation frame (a multi-part animation then
+            // continues without a gap). Dropped unused if a click cuts the animation short.
+            if (frame + 1 < frames) {
+              prepared = this.renderFrame(key, frame + 1, job.hint);
+              prepared.catch(() => undefined);
+            }
             // An animated frame (GIF) only starts playing once Discord has it, so its hold counts
             // from now. A player's click cuts it short: their action is never kept waiting.
             interrupted = await this.holdUnlessClicked(key, slot, hold * (this.options.holdScale ?? 1));
@@ -223,7 +231,10 @@ export class PanelSync<Hint = unknown> {
   }
 
   /** Returns the rendered frame's own hold time (animated frames), if any. */
-  private async renderAndSend(key: string, slot: Slot<Hint>, frame: number | undefined, carriers: Carrier[], hint?: Hint): Promise<number | undefined | 'skip'> {
+  private async renderAndSend(
+    key: string, slot: Slot<Hint>, frame: number | undefined, carriers: Carrier[], hint?: Hint,
+    prepared?: ReturnType<PanelSync<Hint>['renderFrame']>,
+  ): Promise<number | undefined | 'skip'> {
     const spacing = (this.options.minIntervalMs ?? 300) - (Date.now() - slot.lastSentAt);
     if (spacing > 0 && carriers.length === 0 && frame === undefined) await sleep(spacing);
     if (slot.retired) return 'skip';
@@ -231,7 +242,7 @@ export class PanelSync<Hint = unknown> {
     const renderStarted = Date.now();
     try {
       this.options.logger.debug('panel render started', { panel: this.options.name, key, frame: frame ?? 'final', at: renderStarted });
-      const rendered = await this.renderFrame(key, frame, hint);
+      const rendered = await (prepared ?? this.renderFrame(key, frame, hint));
       if (rendered === 'skip') {
         this.options.logger.debug('panel animation exceeded its render budget', { panel: this.options.name, key, ms: Date.now() - renderStarted });
         return 'skip';

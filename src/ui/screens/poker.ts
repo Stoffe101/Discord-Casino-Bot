@@ -158,9 +158,12 @@ export function playerPokerScreen(table: PokerSnapshot, viewer: Viewer): Screen 
   // owed simply waits.
   const owed = player && !player.leaving && !player.sittingOut ? pendingBlinds(table, viewer.userId) : null;
   const owedTotal = owed ? owed.live + owed.dead : 0;
-  const canPost = !!owed && player!.stack > owedTotal;
+  // Same rule as the next deal (PokerTableService.planBlinds): last hand's big blind seat can't post.
+  const lastBigSeat = !!owed && player!.seat === state.lastBigBlind;
+  const canPost = !!owed && player!.stack > owedTotal && !lastBigSeat;
   const owedText = owed ? `${chips(owed.live)}${owed.dead ? ` + ${chips(owed.dead)} dead` : ''}` : '';
   const blindsLine = !owed ? null
+    : lastBigSeat ? `-# You owe ${owedText} in blinds and sit in last hand’s big blind seat, so you’re dealt in when the big blind reaches you.`
     : !canPost ? `-# Your stack can’t cover the ${owedText} in missed blinds, so you’re dealt in when the big blind reaches you.`
       : owed.waiting ? `-# Waiting for the big blind: you’re dealt in when it reaches you, with nothing extra to post.`
         : `-# You owe ${owedText} in blinds. You post them and play the next hand, or wait for the big blind instead.`;

@@ -6,7 +6,7 @@ import type { Logger } from '../../core/logger.js';
 import { newId, shortCode, type Rng } from '../../core/random.js';
 import type { Scheduler } from '../../core/scheduler.js';
 import { KeyedSerialQueue } from '../../core/serial-queue.js';
-import type { IdleExemption } from '../../tables/blackjack-table-service.js';
+import type { IdleExemption, SeatRefusal } from '../../tables/blackjack-table-service.js';
 import type { EconomyService, SettingsProvider } from '../../domain/economy/economy-service.js';
 import type { RoundRecorder } from '../../domain/round-recorder.js';
 import { isCard } from '../cards.js';
@@ -134,6 +134,7 @@ export class PokerTableService {
     clock: Clock; scheduler: Scheduler; logger: Logger; rng: Rng;
     /** Keeps an otherwise idle table open (e.g. assigned to a due casino event); always bounded. */
     idleExempt?: IdleExemption;
+    seatRefusal?: SeatRefusal;
   }) {}
 
   setObserver(observer: Observer): void { this.observer = observer; }
@@ -202,6 +203,8 @@ export class PokerTableService {
   join(id: string, userId: string, name: string, buyIn: number, code?: string): Promise<void> {
     return this.mutate(id, undefined, (record, state, now) => {
       if (record.isPrivate && record.accessCode !== code?.trim().toUpperCase()) throw new UserError('That table access code did not match.');
+      const refusal = this.deps.seatRefusal?.(record.id, record.guildId, userId);
+      if (refusal) throw new UserError(refusal, 'event_only', 'Private event');
       this.addSeat(record, state, userId, name, buyIn, now);
       return 'update';
     });

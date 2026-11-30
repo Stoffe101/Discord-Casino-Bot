@@ -313,32 +313,48 @@ export const MIGRATIONS: readonly Migration[] = [
     id: 7,
     name: 'passive_rebalance_2026_11',
     sql: /* sql */ `
-      -- The 2026-11 passive-income rebalance: the defaults change from 20 chips/hour stored up to
-      -- 24 hours to 8/hour stored up to 48 hours (src/config/settings.ts). Passive income accrues
-      -- lazily from players.passive_anchor_at at the server's current settings, so without this
-      -- step income already earned at the old settings would be recalculated at the new ones.
+      -- The 2026-11 passive-income rebalance: the defaults change to 8/hour stored up to 48 hours
+      -- (src/config/settings.ts). Passive income accrues lazily from players.passive_anchor_at at the
+      -- server's current settings, so without this step income already earned would be recalculated.
       --
-      -- For every player on a server whose effective rate or storage cap changes (a server that set
-      -- both values itself is skipped), the income accrued at the old settings is credited now, as a
-      -- 'passive_income' ledger entry exactly like a collection (same formula as
-      -- EconomyService.passiveStatus: whole chips, capped), and accrual restarts from now at the
-      -- new settings. Once only: the migration runs inside one transaction and is recorded in
-      -- schema_migrations; the ledger key is unique per player as well. Explicit overrides are read
-      -- from guild_settings exactly as the app reads them (invalid JSON counts as no overrides).
+      -- What players saw waiting depends on which build last ran: the first release (schema 1)
+      -- defaulted to 50/hour stored up to 24 hours; migration 2 shipped with 20/hour, 24 hours. So time
+      -- before migration 2 was applied (its applied_at, stored in this database) is credited at 50/h,
+      -- time after it at 20/h, and the cap follows the era the waiting income started in. Explicit
+      -- overrides apply to both eras (both builds honoured them); a server that set both values is
+      -- skipped. Same whole-chip formula as EconomyService.passiveStatus; credited as a
+      -- 'passive_income' ledger entry (reference migration:7), then accrual restarts from now at the
+      -- new settings. Once only: one transaction, recorded in schema_migrations, and the ledger key is
+      -- unique per player. Overrides are read the way the app reads them (invalid JSON = none).
       CREATE TEMP TABLE passive_rebalance AS
       SELECT guild_id, user_id, balance, reserved, anchor, now_ms,
-        CASE WHEN old_rate > 0 AND old_cap > 0 AND now_ms > anchor
-          THEN MIN(((now_ms - anchor) * old_rate) / 3600000, old_rate * old_cap) ELSE 0 END AS earned
+        CASE WHEN now_ms > anchor AND old_cap > 0 THEN MIN(
+            (MAX(0, MIN(now_ms, m2_at) - anchor) * stable_rate + MAX(0, now_ms - MAX(anchor, m2_at)) * later_rate) / 3600000,
+            (CASE WHEN anchor < m2_at THEN stable_rate ELSE later_rate END) * old_cap)
+          ELSE 0 END AS earned
       FROM (
-        SELECT p.guild_id, p.user_id, p.balance, p.reserved, p.passive_anchor_at AS anchor,
-          CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) AS now_ms,
-          CAST(COALESCE(CASE WHEN json_valid(s.settings_json) THEN json_extract(s.settings_json, '$.economy.passivePerHour') END, 20) AS INTEGER) AS old_rate,
-          CAST(COALESCE(CASE WHEN json_valid(s.settings_json) THEN json_extract(s.settings_json, '$.economy.passiveCapHours') END, 24) AS INTEGER) AS old_cap,
-          CAST(COALESCE(CASE WHEN json_valid(s.settings_json) THEN json_extract(s.settings_json, '$.economy.passivePerHour') END, 8) AS INTEGER) AS new_rate,
-          CAST(COALESCE(CASE WHEN json_valid(s.settings_json) THEN json_extract(s.settings_json, '$.economy.passiveCapHours') END, 48) AS INTEGER) AS new_cap
-        FROM players p LEFT JOIN guild_settings s ON s.guild_id = p.guild_id
+        SELECT p.guild_id, p.user_id, p.balance, p.reserved, p.passive_anchor_at AS anchor, now_ms,
+          COALESCE((SELECT applied_at FROM schema_migrations WHERE id = 2), now_ms) AS m2_at,
+          MAX(0, CAST(COALESCE(o.rate, 50) AS INTEGER)) AS stable_rate,
+          MAX(0, CAST(COALESCE(o.rate, 20) AS INTEGER)) AS later_rate,
+          CAST(COALESCE(o.cap, 24) AS INTEGER) AS old_cap,
+          CAST(COALESCE(o.rate, 8) AS INTEGER) AS new_rate,
+          CAST(COALESCE(o.cap, 48) AS INTEGER) AS new_cap
+        FROM players p
+        CROSS JOIN (SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) AS now_ms)
+        LEFT JOIN (
+          -- Like the app: an override counts only if it is a whole number in the setting's range.
+          SELECT guild_id,
+            CASE WHEN json_valid(settings_json) AND json_type(settings_json, '$.economy.passivePerHour') = 'integer'
+              AND json_extract(settings_json, '$.economy.passivePerHour') BETWEEN 0 AND 100000
+              THEN json_extract(settings_json, '$.economy.passivePerHour') END AS rate,
+            CASE WHEN json_valid(settings_json) AND json_type(settings_json, '$.economy.passiveCapHours') = 'integer'
+              AND json_extract(settings_json, '$.economy.passiveCapHours') BETWEEN 1 AND 168
+              THEN json_extract(settings_json, '$.economy.passiveCapHours') END AS cap
+          FROM guild_settings
+        ) o ON o.guild_id = p.guild_id
       )
-      WHERE old_rate <> new_rate OR old_cap <> new_cap;
+      WHERE stable_rate <> new_rate OR later_rate <> new_rate OR old_cap <> new_cap;
 
       INSERT INTO ledger (id, guild_id, user_id, type, game, amount, balance_after, reserved_after, reference, idempotency_key, memo, actor_id, created_at)
       SELECT lower(hex(randomblob(16))), guild_id, user_id, 'passive_income', NULL, earned, balance + earned, reserved,

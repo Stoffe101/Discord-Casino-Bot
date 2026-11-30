@@ -48,6 +48,15 @@ export const TURN_GRACE_MS = 2_000;
 /** When every seated player has bet, the deal happens this soon (lets people change their bet). */
 export const ALL_IN_DEAL_DELAY_MS = 1_500;
 /** A solo player's deal follows their bet after this beat: room for a quick second chip, cards on screen within about a second. */
+/**
+ * Identifies the hand a control was drawn for (its round id, shortened for custom ids). A move
+ * counter alone restarts at 0 every hand, so a button left on an old private view could act on
+ * a later hand with the same counter.
+ */
+export function handToken(roundId: string): string {
+  return roundId.replaceAll('-', '').slice(0, 10);
+}
+
 export const SOLO_DEAL_DELAY_MS = 400;
 /** Consecutive timeouts before a player is automatically sat out. */
 export const TIMEOUTS_BEFORE_SIT_OUT = 2;
@@ -105,6 +114,8 @@ export interface CreateTableInput {
  * casino event that is due). Implementations must be bounded in time — never a permanent hold.
  */
 export type IdleExemption = (tableId: string, guildId: string, now: number) => boolean;
+/** Why this player may not take a seat at this table (a private event's), or null. */
+export type SeatRefusal = (tableId: string, guildId: string, userId: string) => string | null;
 
 /** Throws a UserError when a table may not be opened (checked before anything is created). */
 export type CreationCheck = (guildId: string, options: { isPrivate: boolean }) => void;
@@ -122,6 +133,7 @@ export interface TableServiceDeps {
   logger: Logger;
   rng?: Rng;
   idleExempt?: IdleExemption;
+  seatRefusal?: SeatRefusal;
 }
 
 export function rulesFromSettings(s: GuildSettings['blackjack']): BlackjackRules {
@@ -160,6 +172,7 @@ export class BlackjackTableService {
   private readonly logger: Logger;
   private readonly rng: Rng;
   private readonly idleExempt: IdleExemption | undefined;
+  private readonly seatRefusal: SeatRefusal | undefined;
   private observer: TableObserver = { tableChanged: () => undefined, tableClosed: () => undefined };
   /** Without a Discord adapter, private tables still require table threads to be enabled. */
   private creationCheck: CreationCheck = (guildId, { isPrivate }) => {
@@ -176,6 +189,7 @@ export class BlackjackTableService {
     this.logger = deps.logger.child({ component: 'blackjack' });
     this.rng = deps.rng ?? secureRng;
     this.idleExempt = deps.idleExempt;
+    this.seatRefusal = deps.seatRefusal;
   }
 
   setObserver(observer: TableObserver): void {
@@ -412,6 +426,8 @@ export class BlackjackTableService {
           throw new UserError('That access code is not right. Ask the table host for the code.', 'bad_code', 'Private table');
         }
       }
+      const refusal = this.seatRefusal?.(record.id, record.guildId, userId);
+      if (refusal) throw new UserError(refusal, 'event_only', 'Private event');
       const elsewhere = this.db.get<{ table_id: string }>('SELECT table_id FROM table_seats WHERE guild_id = ? AND user_id = ?', [
         record.guildId,
         userId,
@@ -570,11 +586,12 @@ export class BlackjackTableService {
 
   // ───────────────────────────── play ─────────────────────────────
 
-  async decideInsurance(tableId: string, userId: string, take: boolean, origin?: object): Promise<void> {
+  async decideInsurance(tableId: string, userId: string, take: boolean, origin?: object, expectedHand?: string): Promise<void> {
     await this.mutate(tableId, origin, (ctx) => {
       const { record, state } = ctx;
       const round = state.round;
       if (state.phase !== 'insurance' || !round) throw new StaleActionError('Insurance is no longer on offer.');
+      if (expectedHand !== undefined && expectedHand !== handToken(state.roundId)) throw new StaleActionError('That insurance offer was for an earlier hand.');
       const seat = round.seats.find((s) => s.userId === userId);
       if (!seat) throw new UserError("You don't have a hand this round.", 'not_in_round');
       if (seat.insurance.decision !== 'pending') throw new StaleActionError('You already made your insurance decision.');
@@ -600,7 +617,7 @@ export class BlackjackTableService {
    * A player decision. `expectedSeq` is the round sequence the button was rendered for —
    * a double-click or an old message carries an outdated sequence and is rejected.
    */
-  async act(tableId: string, userId: string, action: PlayerAction, expectedSeq: number | null, origin?: object): Promise<void> {
+  async act(tableId: string, userId: string, action: PlayerAction, expectedSeq: number | null, origin?: object, expectedHand?: string): Promise<void> {
     await this.mutate(tableId, origin, (ctx) => {
       const { record, state } = ctx;
       const round = state.round;
@@ -613,6 +630,7 @@ export class BlackjackTableService {
         throw new NotYourTurnError(`It's ${this.nameOf(state, turnUser)}'s turn — hang tight, yours is coming.`);
       }
       if (expectedSeq !== null && expectedSeq !== round.seq) throw new StaleActionError();
+      if (expectedHand !== undefined && expectedHand !== handToken(state.roundId)) throw new StaleActionError();
       const extra = extraStakeFor(round, action);
       if (extra > 0) {
         this.economy.reserve({

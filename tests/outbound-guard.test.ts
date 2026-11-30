@@ -114,7 +114,7 @@ describe('OutboundGuard policy', () => {
   it('reads the allowlist from the environment and fails closed', () => {
     expect(allowlistFromEnv({}, APP)).toBeNull();
     expect(() => allowlistFromEnv({ CASINO_TEST_MODE: 'true' }, APP)).toThrow(/requires/);
-    expect(allowlistFromEnv({ CASINO_TEST_MODE: 'true', CASINO_TEST_GUILD_ID: GUILD, CASINO_TEST_CHANNEL_ID: CHANNEL }, APP)).toEqual({ guildId: GUILD, channelId: CHANNEL, applicationId: APP, allowThreads: false });
+    expect(allowlistFromEnv({ CASINO_TEST_MODE: 'true', CASINO_TEST_GUILD_ID: GUILD, CASINO_TEST_CHANNEL_ID: CHANNEL }, APP)).toEqual({ guildId: GUILD, channelId: CHANNEL, applicationId: APP, allowThreads: false, mode: 'test' });
   });
 });
 

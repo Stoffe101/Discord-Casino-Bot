@@ -6,7 +6,7 @@ import { myTable, myTableLine, returnToTableButton, seatConflict } from './my-ta
 import { cardLabel } from '../../games/cards.js';
 import { currentTurnUserId, describeRules, describeTotal, handValue, type BlackjackRules } from '../../games/blackjack/engine.js';
 import { isMultiplayerLayout, renderTableSvg } from '../../render/table-image.js';
-import { ALL_IN_DEAL_DELAY_MS, rulesFromSettings } from '../../tables/blackjack-table-service.js';
+import { ALL_IN_DEAL_DELAY_MS, handToken, rulesFromSettings } from '../../tables/blackjack-table-service.js';
 import { buildTableView, describeTableForAlt } from '../../tables/table-view.js';
 import type { LastRoundResult, LogEntry, RenderHint, ResultSeat, TableSnapshot } from '../../tables/types.js';
 import { tableAnimation, type AnimationPart } from './table-animation.js';
@@ -91,14 +91,19 @@ export function tablesScreen(app: CasinoApp, viewer: Viewer, filter: TableFilter
   const myPoker = app.poker.tableOfUser(viewer.guildId, viewer.userId);
   const mine = myBlackjack?.record.id ?? myPoker?.record.id;
   const mineUrl = myBlackjack ? tableLocation(myBlackjack) : myPoker ? pokerUrl(myPoker.record) : null;
+  // A private event's table is only listed for its registered players and whoever sits there.
+  const listed = <T extends { record: { id: string }; state: { seats: Array<{ userId: string }> } }>(table: T) => {
+    const event = app.events.privateEventFor(viewer.guildId, table.record.id);
+    return !event || app.events.maySit(event, viewer.userId) || table.state.seats.some((seat) => seat.userId === viewer.userId);
+  };
   const entries = [
-    ...blackjack.map((table) => ({
+    ...blackjack.filter(listed).map((table) => ({
       kind: 'blackjack', game: 'Blackjack', record: table.record, url: tableLocation(table),
       canJoin: settings.enabled && settings.blackjack.enabled && table.state.seats.length < table.record.config.maxSeats,
       description: tableSummary(table), players: table.state.seats.map((seat) => seat.displayName),
       active: table.state.phase !== 'betting', join: cid('tbl', 'join', table.record.id),
     })),
-    ...poker.map((table) => ({
+    ...poker.filter(listed).map((table) => ({
       kind: 'poker', game: 'Hold’em', record: table.record, url: pokerUrl(table.record),
       canJoin: settings.enabled && settings.poker.enabled && table.state.seats.length < table.record.config.maxSeats,
       description: `${table.state.seats.length}/${table.record.config.maxSeats} seated · ${table.state.hand ? 'hand in play' : 'between hands'} · blinds ${chips(table.record.config.smallBlind)}/${chips(table.record.config.bigBlind)}`,
@@ -335,7 +340,7 @@ export async function blackjackPanel(
     );
     if (round.seats.length > 1) handList = text('### Player hands\n' + seatSummary(state, round, seat.userId).join('\n'));
     const seq = round.seq;
-    const id = (action: string) => cid('bj', 'act', tableId, action, seq);
+    const id = (action: string) => cid('bj', 'act', tableId, action, seq, handToken(state.roundId));
     rows.push(
       row(
         button({ id: id('hit'), label: 'Hit', tone: 'success', disabled: !opts?.hit }),
@@ -361,8 +366,8 @@ export async function blackjackPanel(
     );
     rows.push(
       row(
-        button({ id: cid('bj', 'ins', tableId, 1), label: 'Take insurance', tone: 'primary' }),
-        button({ id: cid('bj', 'ins', tableId, 0), label: 'No insurance' }),
+        button({ id: cid('bj', 'ins', tableId, 1, handToken(state.roundId)), label: 'Take insurance', tone: 'primary' }),
+        button({ id: cid('bj', 'ins', tableId, 0, handToken(state.roundId)), label: 'No insurance' }),
       ),
     );
   } else {
@@ -541,7 +546,7 @@ export async function myHandScreen(app: CasinoApp, viewer: Viewer, tableId: stri
   const rows: ReturnType<typeof row>[] = [];
   if (state.phase === 'insurance' && mine.insurance.decision === 'pending') {
     lines.push(`### Insurance?\nIt costs **${chips(Math.floor(mine.hands[0]!.bet / 2))}** and pays 2:1 if the dealer has blackjack.\n-# Basic strategy: decline insurance.`);
-    rows.push(row(button({ id: cid('bj', 'ins', tableId, 1), label: 'Take insurance', tone: 'primary' }), button({ id: cid('bj', 'ins', tableId, 0), label: 'No insurance' })));
+    rows.push(row(button({ id: cid('bj', 'ins', tableId, 1, handToken(state.roundId)), label: 'Take insurance', tone: 'primary' }), button({ id: cid('bj', 'ins', tableId, 0, handToken(state.roundId)), label: 'No insurance' })));
   } else if (myTurn) {
     const hand = mine.hands[turnHand]!;
     const opts = app.blackjack.playerOptions(tableId, viewer.userId);
@@ -556,7 +561,7 @@ export async function myHandScreen(app: CasinoApp, viewer: Viewer, tableId: stri
       legal.surrender ? `**Surrender** — give up and get ${chips(Math.floor(hand.bet / 2))} back` : null,
     ].filter(Boolean);
     lines.push(`### ▸ Your turn · decide ${discordTime(state.deadline ?? app.clock.now())}`, `💡 Basic strategy says **${tip.move[0]!.toUpperCase()}${tip.move.slice(1)}** — ${tip.why}.`, `-# ${explain.join(' · ')}`);
-    const id = (action: string) => cid('bj', 'act', tableId, action, round.seq);
+    const id = (action: string) => cid('bj', 'act', tableId, action, round.seq, handToken(state.roundId));
     rows.push(
       row(
         button({ id: id('hit'), label: 'Hit', tone: 'success', disabled: !opts?.hit }),
@@ -672,7 +677,8 @@ export function mySeatScreen(app: CasinoApp, viewer: Viewer, tableId: string): S
   if (isHost) {
     components.push(
       text(
-        `### Host tools${record.isPrivate ? `\nAccess code: **\`${record.accessCode}\`** — share it with friends you want to invite.` : ''}\n-# You can deal early, remove a player between hands, or close the table.`,
+        // A private event's table seats registered players only: its code is never shown, not even to the host.
+        `### Host tools${record.isPrivate && !app.events.privateEventFor(record.guildId, record.id) ? `\nAccess code: **\`${record.accessCode}\`** — share it with friends you want to invite.` : ''}\n-# You can deal early, remove a player between hands, or close the table.`,
       ),
     );
     components.push(

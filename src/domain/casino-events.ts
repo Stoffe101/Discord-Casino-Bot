@@ -222,6 +222,22 @@ export class CasinoEvents {
   }
 
   /** True while an event that uses this table is due — bounded: until 30 minutes after it starts. */
+  /** The active private event a table belongs to (its own or an assigned table), if any. */
+  privateEventFor(guildId: string, tableId: string): CasinoEvent | undefined {
+    return this.deps.db.get<CasinoEvent>(SELECT + ` WHERE e.guild_id = ? AND e.table_id = ? AND e.access_code IS NOT NULL AND ${ACTIVE}`, [guildId, tableId]);
+  }
+
+  /**
+   * Why this player may not sit at a private event's table (null: they may). Registration is the
+   * access: knowing the table's code is not enough, so a code passed on can't take a registered
+   * player's seat.
+   */
+  seatRefusal(guildId: string, tableId: string, userId: string): string | null {
+    const event = this.privateEventFor(guildId, tableId);
+    if (!event || this.maySit(event, userId)) return null;
+    return 'This table belongs to a private casino event: register for the event to take a seat.';
+  }
+
   holdsTable(guildId: string, tableId: string, now: number): boolean {
     return !!this.deps.db.get(`SELECT 1 FROM casino_events WHERE guild_id = ? AND table_id = ?
       AND state IN ('scheduled','ready','awaiting','in_progress') AND ? < starts_at + ?`, [guildId, tableId, now, EVENT_TABLE_GRACE_MS]);

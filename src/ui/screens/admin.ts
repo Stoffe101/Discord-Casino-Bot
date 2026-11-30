@@ -1,6 +1,6 @@
 import { ComponentType, type APILabelComponent } from 'discord.js';
 import type { CasinoApp } from '../../app/casino-app.js';
-import { chips, discordTime, escapeMarkdown, signedChips } from '../../core/format.js';
+import { chips, discordTime, escapeMarkdown, signedChips, truncate } from '../../core/format.js';
 import { SETTING_GROUPS, SETTING_SPECS, getPath, type SettingGroup, type SettingSpec } from '../../config/settings.js';
 import { NEW_ACCOUNT_MIN_SHARE, NEW_ACCOUNT_MS, REPEATED_GIFT_MIN, REVIEW_WINDOW_MS, reviewTransfers, type TransferChannel } from '../../domain/economy/transfer-review.js';
 import { cid } from '../custom-id.js';
@@ -82,7 +82,8 @@ export function auditScreen(app: CasinoApp, guildId: string): Screen {
   const labels: Record<string, string> = { gift_sent: 'Gift sent', gift_received: 'Gift received', emergency_relief: 'Relief grant' };
   const lines = rows.map((entry) => {
     const reason = entry.type === 'admin_adjust'
-      ? `by <@${entry.actor_id ?? '0'}> · ${escapeMarkdown(entry.memo ?? '')}`
+      // Reasons can be 200 characters; 15 full ones would pass Discord's 4,000-character limit.
+      ? `by <@${entry.actor_id ?? '0'}> · ${escapeMarkdown(truncate(entry.memo ?? '', 120))}`
       : `${labels[entry.type]}${entry.reference ? ` · ref ${entry.reference.slice(0, 8)}` : ''}`;
     return `**${signedChips(entry.amount)}** <@${entry.user_id}> · ${reason} · ${discordTime(entry.created_at)}`;
   });

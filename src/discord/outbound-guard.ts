@@ -38,6 +38,8 @@ export interface OutboundAllowlist {
   applicationId: string;
   /** Also allow threads whose parent is `channelId` (explicit opt-in). */
   allowThreads?: boolean;
+  /** 'production': the casino's channel guard (CASINO_CHANNEL_GUARD); 'test': CASINO_TEST_MODE. */
+  mode?: 'production' | 'test';
 }
 
 export interface BlockedRequest {
@@ -376,11 +378,18 @@ function redactRoute(route: string): string {
 
 /** Read the test-mode allowlist from the environment (fail closed when test mode is on). */
 export function allowlistFromEnv(env: NodeJS.ProcessEnv, applicationId: string): OutboundAllowlist | null {
-  if (env.CASINO_TEST_MODE !== 'true') return null;
-  const guildId = (env.CASINO_TEST_GUILD_ID ?? '').trim();
-  const channelId = (env.CASINO_TEST_CHANNEL_ID ?? '').trim();
+  // Production: CASINO_CHANNEL_GUARD=true with CASINO_GUILD_ID / CASINO_CHANNEL_ID / CASINO_ALLOW_THREADS.
+  // Development: the older CASINO_TEST_MODE names. Same guard either way: one server, one channel
+  // and (optionally) its threads; everything else the bot might send is refused.
+  const production = env.CASINO_CHANNEL_GUARD === 'true';
+  if (!production && env.CASINO_TEST_MODE !== 'true') return null;
+  const guildId = ((production ? env.CASINO_GUILD_ID : env.CASINO_TEST_GUILD_ID) ?? '').trim();
+  const channelId = ((production ? env.CASINO_CHANNEL_ID : env.CASINO_TEST_CHANNEL_ID) ?? '').trim();
   if (!SNOWFLAKE.test(guildId) || !SNOWFLAKE.test(channelId)) {
-    throw new Error('CASINO_TEST_MODE=true requires CASINO_TEST_GUILD_ID and CASINO_TEST_CHANNEL_ID (run npm run test:allowlist)');
+    throw new Error(production
+      ? 'CASINO_CHANNEL_GUARD=true requires CASINO_GUILD_ID and CASINO_CHANNEL_ID'
+      : 'CASINO_TEST_MODE=true requires CASINO_TEST_GUILD_ID and CASINO_TEST_CHANNEL_ID (run npm run test:allowlist)');
   }
-  return { guildId, channelId, applicationId, allowThreads: env.CASINO_TEST_ALLOW_THREADS === 'true' };
+  const allowThreads = (production ? env.CASINO_ALLOW_THREADS : env.CASINO_TEST_ALLOW_THREADS) === 'true';
+  return { guildId, channelId, applicationId, allowThreads, mode: production ? 'production' : 'test' };
 }

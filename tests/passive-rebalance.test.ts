@@ -26,6 +26,9 @@ afterEach(async () => {
 function beforeRebalance() {
   const db = new Database(':memory:');
   db.migrate(MIGRATIONS.filter((m) => m.id < 7));
+  // The 20/h build (migration 2) had been running for a while: these players' waiting income
+  // accrued at 20/h. (The first release's 50/h era is covered in tests/release-audit/economy-migration7.test.ts.)
+  db.run('UPDATE schema_migrations SET applied_at = ? WHERE id = 2', [Date.now() - 100 * HOUR]);
   const clock = new ManualClock(Date.now());
   const app = new CasinoApp({ db, clock, logger: silentLogger, scheduler: new ManualScheduler(clock) });
   cleanup.push(() => db.close(), () => app.shutdown());

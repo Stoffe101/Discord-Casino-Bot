@@ -76,6 +76,8 @@ export class CasinoApp {
       rng: this.rng,
       // A table assigned to a due casino event is not idle-closed (until 30 min after its start).
       idleExempt: (tableId: string, guildId: string, now: number) => this.events.holdsTable(guildId, tableId, now),
+      // A private event's table seats the players the event allows, whoever knows its code.
+      seatRefusal: (tableId: string, guildId: string, userId: string) => this.events.seatRefusal(guildId, tableId, userId),
     };
     this.blackjack = new BlackjackTableService(gameDeps);
     this.poker = new PokerTableService(gameDeps);

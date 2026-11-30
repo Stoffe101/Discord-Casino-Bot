@@ -343,7 +343,8 @@ export class CasinoBot {
       for (const channel of this.client.channels.cache.values()) {
         if (channel.isThread()) this.guard.learnThread({ id: channel.id, parentId: channel.parentId, guildId: channel.guildId });
       }
-      this.logger.info(`TEST MODE: outgoing Discord actions are limited to one channel${this.guard.threadsAllowed ? ' and its threads' : '; threads are disabled'}`, { guildId, channelId, knownThreads: this.guard.knownThreads.size });
+      const label = this.guard.allow.mode === 'production' ? 'Channel guard' : 'TEST MODE';
+      this.logger.info(`${label}: outgoing Discord actions are limited to one channel${this.guard.threadsAllowed ? ' and its threads' : '; threads are disabled'}`, { guildId, channelId, knownThreads: this.guard.knownThreads.size });
       if (!this.app.settings.lobby(guildId).channelId) this.app.settings.setLobby(guildId, channelId, null);
     }
     // Re-attach every restored panel (recreating missing ones) and refresh lobbies.
@@ -904,13 +905,7 @@ export class CasinoBot {
     if (this.lobbyTimers.has(guildId)) return;
     const timer = setTimeout(() => {
       this.lobbyTimers.delete(guildId);
-      const previous = this.lobbyBusy.get(guildId) ?? Promise.resolve();
-      const next = previous
-        .then(async () => {
-          await this.syncLobby(guildId);
-        })
-        .catch((error: unknown) => this.logger.warn('lobby sync failed', { guildId, error }));
-      this.lobbyBusy.set(guildId, next);
+      this.queueLobby(guildId, () => this.syncLobby(guildId)).catch((error: unknown) => this.logger.warn('lobby sync failed', { guildId, error }));
     }, delayMs);
     timer.unref?.();
     this.lobbyTimers.set(guildId, timer);
@@ -957,11 +952,34 @@ export class CasinoBot {
     return message.id;
   }
 
+  /**
+   * One lobby write at a time per server: automatic refreshes, setup and the admin's refresh all go
+   * through here, so two of them can never both post a new lobby.
+   */
+  private queueLobby<T>(guildId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.lobbyBusy.get(guildId) ?? Promise.resolve();
+    const result = previous.then(work);
+    this.lobbyBusy.set(guildId, result.then(() => undefined, () => undefined));
+    return result;
+  }
+
+  /** The admin's "Refresh lobby": always re-sends (and re-posts a deleted lobby), queued with the rest. */
+  refreshLobby(guildId: string): Promise<string | null> {
+    return this.queueLobby(guildId, () => {
+      this.lobbyShown.delete(guildId);
+      return this.syncLobby(guildId);
+    });
+  }
+
   /** `/casinoadmin setup`: move or create the lobby in a channel. */
   async setupLobby(guildId: string, channel: TextChannel): Promise<{ url: string; missing: string[] }> {
     const missing = this.missingPermissions(channel);
     const blocking = missing.filter((p) => ['ViewChannel', 'SendMessages', 'AttachFiles', 'EmbedLinks'].includes(p));
     if (blocking.length) return { url: '', missing };
+    return this.queueLobby(guildId, () => this.moveLobby(guildId, channel, missing));
+  }
+
+  private async moveLobby(guildId: string, channel: TextChannel, missing: string[]): Promise<{ url: string; missing: string[] }> {
     const previous = this.app.settings.lobby(guildId);
     if (previous.channelId && previous.channelId !== channel.id && previous.messageId) {
       const old = await this.client.channels.fetch(previous.channelId).catch(() => null);

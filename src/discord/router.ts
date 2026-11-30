@@ -195,10 +195,16 @@ export class InteractionRouter {
     await request;
   }
 
-  /** If a table panel is already answering this click (updating its message), let that finish first. */
+  /**
+   * If an answer to this interaction is already on its way (a table panel updating its message, or
+   * the router's own 2.2 s safety acknowledgement), let it land first. discord.js marks an
+   * interaction deferred/replied only once its request returns, so without this a handler finishing
+   * just after the safety acknowledgement went out sent a second answer, which Discord refused: the
+   * action had happened but the player was told it failed.
+   */
   private async panelAnswer(i: RepliableInteraction): Promise<void> {
     const other = answeringBy(i);
-    if (other?.by === 'panel') await other.done;
+    if (other) await other.done;
   }
 
   /**
@@ -282,7 +288,8 @@ export class InteractionRouter {
         const animated = screen.holdMs !== undefined;
         // An animated frame (GIF) stays up for its own length, counted from when Discord has it.
         if (animated) hold = screen.holdMs! * this.bot.timing.animationScale;
-        if (index === 0 && !i.deferred && !i.replied) await i.update(editOptions(screen));
+        if (index === 0) await this.panelAnswer(i);
+        if (index === 0 && !i.deferred && !i.replied) await this.answer(i, i.update(editOptions(screen)));
         else await i.editReply(editOptions(screen));
         if (animated) started = Date.now();
       } catch (error) {
@@ -964,14 +971,17 @@ export class InteractionRouter {
         // From the private "My hand" view: the table panel updates on its own, and the private
         // view refreshes in place (it must never be answered with the shared panel).
         const privateView = this.fromEphemeral(i);
-        await tables.act(tableId, viewer.userId, move, intArg(args[2], -1), privateView ? undefined : i);
+        // The hand the button was drawn for (buttons from before this check carry none: refresh).
+        if (!args[3]) throw new StaleActionError();
+        await tables.act(tableId, viewer.userId, move, intArg(args[2], -1), privateView ? undefined : i, args[3]);
         if (privateView) return this.show(i, await myHandScreen(this.app, viewer, tableId, { revealing: this.bot.tableAnimating(tableId) }));
         return this.settle(i);
       }
       case 'ins': {
         arm('update');
         const privateView = this.fromEphemeral(i);
-        await tables.decideInsurance(tableId, viewer.userId, args[1] === '1', privateView ? undefined : i);
+        if (!args[2]) throw new StaleActionError('That insurance offer was for an earlier hand.');
+        await tables.decideInsurance(tableId, viewer.userId, args[1] === '1', privateView ? undefined : i, args[2]);
         if (privateView) return this.show(i, await myHandScreen(this.app, viewer, tableId, { revealing: this.bot.tableAnimating(tableId) }));
         return this.settle(i);
       }
@@ -1120,7 +1130,11 @@ export class InteractionRouter {
         return;
       }
       const screen = await this.bot.coinflipScreen(challenge.id);
-      if (screen) await i.update(editOptions(screen));
+      if (screen) {
+        await this.panelAnswer(i);
+        if (!i.deferred && !i.replied) await this.answer(i, i.update(editOptions(screen)));
+        else if (this.deferredAs.get(i) === 'update') await i.editReply(editOptions(screen));
+      }
     } finally {
       setTimeout(() => this.handledChallenges.delete(id), 5_000).unref?.();
     }
@@ -1135,8 +1149,21 @@ export class InteractionRouter {
     const screen = await this.bot.coinflipScreen(challenge.id);
     if (!screen) return;
     // The card mentions the opponent; only this first post is allowed to ping them.
-    const response = await i.reply({ ...createOptions(screen, this.bot.guard ? [] : [opponentId]), withResponse: true } as Parameters<typeof i.reply>[0] & { withResponse: true });
-    const message = (response as { resource?: { message?: { id: string; channelId: string } } }).resource?.message;
+    const options = createOptions(screen, this.bot.guard ? [] : [opponentId]);
+    await this.panelAnswer(i);
+    let message: { id: string; channelId: string } | undefined;
+    if (!i.deferred && !i.replied) {
+      const request = i.reply({ ...options, withResponse: true } as Parameters<typeof i.reply>[0] & { withResponse: true });
+      markAnswering(i, 'router', request);
+      const response = await request;
+      message = (response as { resource?: { message?: { id: string; channelId: string } } }).resource?.message;
+    } else {
+      // The safety acknowledgement went out first: post the card as a follow-up (public) and
+      // remove the private "thinking…" placeholder it left.
+      const sent = await i.followUp(options as Parameters<typeof i.followUp>[0]);
+      message = { id: sent.id, channelId: sent.channelId };
+      if (this.deferredAs.get(i) === 'reply') await i.deleteReply().catch(() => undefined);
+    }
     if (message) await this.app.coinflip.attachMessage(challenge.id, message.channelId, message.id);
   }
 
@@ -1219,7 +1246,7 @@ export class InteractionRouter {
         return this.show(i, adminTablesScreen(this.app, viewer.guildId));
       case 'lobby':
         arm('update');
-        await this.bot.syncLobby(viewer.guildId);
+        await this.bot.refreshLobby(viewer.guildId);
         return this.show(i, adminScreen(this.app, viewer.guildId, 'general', '✅ Lobby refreshed.'));
       case 'health':
         arm('update');

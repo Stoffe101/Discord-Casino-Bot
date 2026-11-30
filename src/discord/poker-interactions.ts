@@ -46,7 +46,8 @@ export class PokerInteractions {
     const service = this.app.poker;
     if (action === 'join') {
       if (table.state.seats.some((seat) => seat.userId === viewer.userId)) {
-        return ui.show(i, pokerJoinedScreen(table, table.record.ownerId === viewer.userId));
+        const host = table.record.ownerId === viewer.userId && !this.app.events.privateEventFor(viewer.guildId, table.record.id);
+        return ui.show(i, pokerJoinedScreen(table, host));
       }
       return ui.modal(i, joinPokerModal(table));
     }

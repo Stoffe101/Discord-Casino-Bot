@@ -83,6 +83,8 @@ servers that never set them: starting chips 1,000 →
   still claim normally. Discord has no "change only if unchanged" for nicknames, so a nickname
   changed by hand in the fraction of a second between the bot's check and its restore would be
   overwritten. While the bot is stopped, nobody's nickname is restored; it happens when it runs again.
+- If Discord fails to apply the Sosse nickname, the player keeps the chips and is told so, but can
+  only try the nickname again with their next relief claim.
 - Animated images take Discord's own client about 2–4 seconds to load the first time; the game
   itself has already moved on and the buttons work meanwhile.
 - If the PC's clock drifts several seconds from Discord's, the bot corrects for it, but keeping

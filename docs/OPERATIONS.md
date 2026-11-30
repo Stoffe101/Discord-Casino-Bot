@@ -145,13 +145,26 @@ database first).
 - **Never run a development bot with the production token while production runs.** The test runtime
   in the grand worktree uses the same bot token as production; starting it would open a second
   gateway connection. Stop production first (`Stop-Casino.ps1`), or use a second application:
-- **A second Discord application for development** (set up once, when needed): create a new
-  application at <https://discord.com/developers/applications>, add a bot, invite it to the personal
-  server only (the production permissions, including Manage Nicknames), and give the grand worktree
-  its own env file with that application's `DISCORD_TOKEN` and `DISCORD_CLIENT_ID`, the
-  `CASINO_TEST_*` IDs of the personal server and `DATABASE_PATH=./data/grand-test.db`. Register its
-  commands to the personal server (`DISCORD_DEV_GUILD_ID`). Production and development then run side
-  by side, each with its own token, database and server.
+- **The development bot** (a second Discord application, so live testing never stops production):
+  1. Owner, once: at <https://discord.com/developers/applications> create a new application (for
+     example "Emerald Room DEV"), open **Bot**, reset and copy its token (no privileged intents are
+     needed), then invite it to the **personal test server only** with
+     `https://discord.com/oauth2/authorize?client_id=<its application ID>&scope=bot+applications.commands&permissions=395271326720`.
+     Give it access to the test #casino and, for nickname tests, a role above the test subject's.
+  2. Copy `ops\dev\dev-bot.env.example` to `data\dev-bot.env` in the development worktree (the
+     `data\` folder is never committed) and fill in the token, the application ID and the personal
+     server's IDs. The token goes only into that file.
+  3. One-time switch of the test database to the new bot: the test lobby in the personal server was
+     posted by the production application, which the new bot cannot edit. Record the lobby channel
+     without a message (the new bot then posts its own lobby) and retire the old one
+     (`data\retire-test-lobby.mjs`, with the production token, REST only). Optionally remove the
+     production application's commands from the personal server, so only the development bot's
+     appear there.
+  4. Register its commands: `node --env-file=data\dev-bot.env dist\scripts\register-commands.js`
+     (to `DISCORD_DEV_GUILD_ID`), then `.\ops\dev\Start-DevBot.ps1` / `.\ops\dev\Stop-DevBot.ps1`.
+  `Start-DevBot.ps1` refuses the production application (it asks Discord which bot the token
+  belongs to), the production server and any database under `Discord-Casino-Bot-stable`, and runs
+  hidden from a frozen copy of the build (`data\runtime-dist-dev`).
 - Production's database, logs, backups, config and releases live only under
   `Discord-Casino-Bot-stable`; the scripts refuse any other database, and the bot's database lock
   refuses a second process on it. Development never points at that folder.
@@ -262,10 +275,22 @@ Steps (in the installation folder unless a step names another):
    `/casinoadmin panel` → Sosse nicknames.
 9. **Autostart:** `.\scripts\Install-CasinoTask.ps1 -Enable`.
 
-**Starting through the scheduled task may flash a console.** When the task starts the casino (at
-logon, or `Start-Casino.ps1` / `Restart-Casino.ps1` / `Update-Casino.ps1` while the task is enabled),
-Windows can briefly show a PowerShell window, which may pull a fullscreen game out of focus. Restart
-or update when nobody at the PC is gaming.
+**No console window (v1.0.1).** `Install-CasinoTask.ps1` registers the task to start the supervisor
+through Windows' headless console host (`conhost.exe --headless powershell.exe ...`), so no console
+window is created at logon or when `Start-Casino.ps1` / `Restart-Casino.ps1` / `Update-Casino.ps1`
+start the task, and a fullscreen game keeps its focus. A task registered by v1.0.0 (plain
+`powershell.exe -WindowStyle Hidden`) can still flash a console briefly: re-register it before the
+first task-started run (see "Updating to v1.0.1").
+
+**Updating to v1.0.1** (in the installation folder; the casino keeps running until step 3):
+1. Build: `.\scripts\Update-Casino.ps1 -Repo <grand worktree> -Commit v1.0.1 -BuildOnly`.
+2. Re-register the task with the new release's installer, so the restart below already starts
+   without a window:
+   `& .\releases\<release>\ops\windows\Install-CasinoTask.ps1 -Root (Get-Location).Path`
+   (it re-registers `EmeraldRoomCasino-Stable`, enabled; the running casino is not restarted).
+3. Deploy: `.\scripts\Update-Casino.ps1 -Release <release>`: pre-upgrade backup, a few seconds
+   offline, health check. The first automatic backup afterwards also removes the side files v1.0.0
+   backups left in `backups\` (only empty ones, never while a backup is being written).
 
 **Discord setup of the friends' server** (done by the owner; the scripts change nothing in Discord):
 members can view #casino, read its history and use application commands; the bot's own role has

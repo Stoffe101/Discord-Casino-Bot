@@ -88,6 +88,17 @@ export function checkDatabaseFile(path: string): BackupCheck {
   }
 }
 
+/** Rewrite a freshly copied backup (nobody else has it open) as one file in rollback-journal mode. */
+function singleFile(path: string): void {
+  const db = new DatabaseSync(path);
+  try {
+    const mode = String((db.prepare('PRAGMA journal_mode = DELETE').get() as { journal_mode: string }).journal_mode);
+    if (mode.toLowerCase() !== 'delete') throw new Error(`backup copy stayed in ${mode} mode`);
+  } finally {
+    db.close();
+  }
+}
+
 /** Take, verify and keep one backup. Throws (after removing the partial file) if it doesn't verify. */
 export async function createBackup(source: DatabaseSync, dir: string, kind: BackupKind, at = new Date()): Promise<BackupResult> {
   mkdirSync(dir, { recursive: true });
@@ -98,6 +109,11 @@ export async function createBackup(source: DatabaseSync, dir: string, kind: Back
   rmSync(partial, { force: true });
   try {
     await backup(source, partial);
+    // The copy carries the live database's WAL mode. Switch it to a single self-contained file
+    // (rollback journal) before checking it: a read-only open of a WAL-mode file creates -wal/-shm
+    // side files that would be left behind under the temporary name. The bot sets WAL again when
+    // it opens a restored database.
+    singleFile(partial);
     const check = checkDatabaseFile(partial);
     if (!check.ok) throw new Error(`backup did not verify (integrity: ${check.integrity}, mismatched balances: ${check.mismatched})`);
     renameSync(partial, file);
@@ -171,7 +187,42 @@ export function pruneBackups(dir: string, now = new Date(), policy: RetentionPol
     rmSync(join(dir, name), { force: true });
     rmSync(join(dir, `${name}.json`), { force: true });
   }
-  return remove;
+  return [...remove, ...removeOrphanedSideFiles(dir)];
+}
+
+const SIDE_FILE = /^(casino-(?:auto|manual|pre-upgrade)-\d{8}-\d{6}\.db\.partial)-(wal|shm)$/;
+
+/**
+ * Backups taken by v1.0.0 left `<backup>.db.partial-wal` / `-shm` behind (their read-only check
+ * ran on the WAL-mode copy). These are removed only when it is provably safe: no backup is in
+ * progress under that name (its `.partial` file is gone) and the WAL holds nothing (0 bytes).
+ * A non-empty WAL, and the index beside it, are left alone. Returns the deleted names.
+ */
+export function removeOrphanedSideFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  const names = new Set(readdirSync(dir));
+  const removed: string[] = [];
+  for (const name of names) {
+    const m = SIDE_FILE.exec(name);
+    if (!m || m[2] !== 'wal') continue;
+    const partial = m[1]!;
+    if (names.has(partial)) continue; // a backup is being written under this name
+    if (statSync(join(dir, name)).size !== 0) continue; // never discard WAL content
+    rmSync(join(dir, name));
+    removed.push(name);
+    if (names.has(`${partial}-shm`)) {
+      rmSync(join(dir, `${partial}-shm`));
+      removed.push(`${partial}-shm`);
+    }
+  }
+  // An index without its WAL file (nothing to lose: the index only describes a WAL).
+  for (const name of names) {
+    const m = SIDE_FILE.exec(name);
+    if (!m || m[2] !== 'shm' || names.has(m[1]!) || names.has(`${m[1]}-wal`) || removed.includes(name)) continue;
+    rmSync(join(dir, name));
+    removed.push(name);
+  }
+  return removed;
 }
 
 interface SchedulerLogger {

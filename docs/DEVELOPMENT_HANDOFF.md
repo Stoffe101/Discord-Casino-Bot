@@ -1,6 +1,46 @@
 # Grand Casino Expansion handoff
 
-## Claude takeover, 2026-11-25 (read this first)
+## v1.0.0 release preparation, 2026-11-30 (read this first)
+
+**State.** Version 1.0.0. Production hosting, backups and operations are in `docs/OPERATIONS.md`;
+release notes in `docs/RELEASE_NOTES_v1.0.0.md`. The production installation is prepared at
+`C:\Users\Skrra\Documents\Programmering\Discord-Casino-Bot-stable` (config written, scripts in place,
+no database and no current release yet: the cutover waits for the owner's approval). The test runtime
+(grand worktree, `data/grand-test.db`) is unchanged and remains the only running casino.
+
+**Independent release audit** (four read-only reviewers: house games, Hold'em and privacy, Discord
+layer, economy). Each finding was reproduced in `tests/release-audit/` and is now a regression test:
+- High: a handler finishing just after the 2.2 s safety acknowledgement sent a second answer; the
+  action happened but the player was told it failed. The router now waits for any answer in flight.
+- High: migration 7 credited a first-release (schema 1) database's waiting passive income at 20/h; the
+  first release ran 50/h. Time before migration 2 is now credited at 50/h, after it at 20/h.
+- Medium: Blackjack buttons from an earlier hand could act on a later one (the move counter restarts
+  every hand). Action and insurance buttons now carry the hand (`handToken`).
+- Medium: a private event's table code reached its host and let unregistered members sit. Event
+  tables now seat only players the event allows (`CasinoEvents.seatRefusal`, enforced in both games'
+  join), never show the code, and are hidden from non-registered members in the table browser.
+- Low: "My hand" promised "post and play" in last hand's big-blind seat; "Refresh lobby" did nothing
+  after a deleted lobby; setup could race a refresh into two lobbies; a long audit log exceeded 4,000
+  characters. All fixed.
+- Seeded fuzzing found no accounting errors: Blackjack ~500 hands with ~800 simulated crashes,
+  roulette ~620 spins with ~760 restarts, coinflip ~260 duels, Hold'em 4,000 random hands against an
+  independent side-pot reference and service-level play with restarts on every street.
+
+**Known limitations (documented, not blocking).**
+- Close reconciliation retries forever for a thread it can't lock when the bot lacks Manage Threads
+  (production has it; `npm run check:discord` verifies).
+- A player whose private-thread add fails right after sitting at a private Hold'em table may lose a
+  blind if the host deals in that instant (timing race, not reproduced).
+- With the channel guard on, commands used outside #casino get no answer (the guard refuses any
+  response there). Limit the bot's commands to #casino under Server Settings → Integrations.
+- Coinflip challenges don't ping the opponent (no pings at all under the guard).
+
+**Production Discord setup found by `npm run check:discord` (owner's actions at launch):** the bot has
+every permission it needs in #casino but also Administrator, which it doesn't need; ordinary members
+can't see #casino yet; the development data reset is still registered (registering commands in
+production mode removes it).
+
+## Claude takeover, 2026-11-25
 
 Claude took the expansion back over at `085e0c5` (Codex). The test runtime then ran `bdebf81`;
 `085e0c5` only added documentation on top. Baseline before any change: typecheck clean,

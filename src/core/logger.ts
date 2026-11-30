@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error';
@@ -18,6 +18,31 @@ export interface LoggerOptions {
   dir?: string | undefined;
   /** Disable console output (used by tests). */
   silent?: boolean;
+  /** Delete daily log files older than this many days (checked once per day). Undefined keeps them all. */
+  retentionDays?: number;
+}
+
+/** The last UTC day each log folder was pruned (shared by a logger and its children). */
+const prunedOn = new Map<string, string>();
+
+/** Remove casino-YYYY-MM-DD.log files older than `days` from `dir`. Never touches other files. */
+export function pruneLogFiles(dir: string, days: number, now = new Date()): string[] {
+  const cutoff = new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10);
+  const removed: string[] = [];
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return removed;
+  }
+  for (const name of names) {
+    const m = /^casino-(\d{4}-\d{2}-\d{2})\.log$/.exec(name);
+    if (m && m[1]! < cutoff) {
+      rmSync(join(dir, name), { force: true });
+      removed.push(name);
+    }
+  }
+  return removed;
 }
 
 type Fields = Record<string, unknown>;
@@ -70,7 +95,12 @@ export class Logger {
     }
     if (this.options.dir) {
       try {
-        const file = join(this.options.dir, `casino-${now.toISOString().slice(0, 10)}.log`);
+        const day = now.toISOString().slice(0, 10);
+        if (this.options.retentionDays && prunedOn.get(this.options.dir) !== day) {
+          prunedOn.set(this.options.dir, day);
+          pruneLogFiles(this.options.dir, this.options.retentionDays, now);
+        }
+        const file = join(this.options.dir, `casino-${day}.log`);
         appendFileSync(file, safeJson(record) + '\n');
       } catch {
         // Never let logging failures crash the bot.

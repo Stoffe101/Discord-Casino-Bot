@@ -767,7 +767,74 @@ async function main(): Promise<void> {
   const bootMs = performance.now() - bootStart;
   const result: Record<string, unknown> = { label: LABEL, scenario: SCENARIO, latencyMs: LATENCY, uploadMs: UPLOAD_MS, cpuNote, node: process.version, at: new Date().toISOString(), bootMs: Math.round(bootMs) };
 
-  if (SCENARIO === 'solo') {
+  if (SCENARIO === 'soak') {
+    // Sustained use on real timers: repeat the full solo pass for --minutes and sample resources
+    // after every pass. A leak or progressive slowdown shows up as a trend from the first passes to the last.
+    const minutes = Number(opt('minutes', '25'));
+    const organizer = w.user('Organizer');
+    const eventId = w.app.events.create({ guildId: w.guildId, userId: organizer.id, isAdmin: true }, {
+      title: 'Soak night', game: 'poker', private: false, description: 'Soak event', startsAt: Date.now() + 26 * 3_600_000, minPlayers: 2, maxPlayers: 6,
+    }).id;
+    const until = performance.now() + minutes * 60_000;
+    const rows: Array<Record<string, number>> = [];
+    const scheduler = (w.app as unknown as { scheduler?: { timers?: Map<string, unknown> } }).scheduler;
+    const slots = (p: unknown) => ((p as { slots: Map<string, unknown> }).slots.size);
+    for (let p = 1; performance.now() < until; p++) {
+      const before = samples.length;
+      loop.reset();
+      const t = performance.now();
+      await pass(w, p, organizer, eventId);
+      const mine = samples.slice(before);
+      const acks = mine.map((s) => s.ackMs).filter((x): x is number => x !== null).sort((a, b) => a - b);
+      if (global.gc) global.gc();
+      const mem = process.memoryUsage();
+      const dbBytes = (w.app.db.get<{ n: number }>('SELECT page_count * page_size AS n FROM pragma_page_count(), pragma_page_size()')?.n) ?? 0;
+      const row = {
+        pass: p,
+        seconds: Math.round((performance.now() - t) / 1000),
+        rssMb: Math.round(mem.rss / 1048576),
+        heapMb: Math.round(mem.heapUsed / 1048576),
+        externalMb: Math.round(mem.external / 1048576),
+        loopP99: +(loop.percentile(99) / 1e6).toFixed(1),
+        loopMax: +(loop.max / 1e6).toFixed(1),
+        handles: process.getActiveResourcesInfo().length,
+        timers: scheduler?.timers?.size ?? -1,
+        panelSlots: slots(w.bot.tablePanels) + slots(w.bot.pokerPanels) + slots(w.bot.wheelPanels),
+        openTables: w.app.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM game_tables WHERE status = 'open'")!.n,
+        heldEscrows: w.app.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM escrows WHERE status = 'held'")!.n,
+        dbKb: Math.round(dbBytes / 1024),
+        ackP50: acks[Math.floor(acks.length / 2)] ?? 0,
+        ackP95: acks[Math.min(acks.length - 1, Math.floor(acks.length * 0.95))] ?? 0,
+        reconcile: w.app.economy.reconcile().length,
+        problems: w.fd.problems.length,
+      };
+      rows.push(row);
+      if (args.includes('--trim')) {
+        // Drop what only this harness keeps (request logs, finished interactions, samples, messages
+        // nobody can see any more), so heap growth that remains is the bot's own.
+        w.log.length = 0;
+        samples.length = 0;
+        w.fd.log.length = 0;
+        w.fd.timeline.length = 0;
+        w.fd.interactions.clear();
+        for (const [id, m] of w.fd.messages) {
+          const channel = w.fd.channels.get(m.channelId);
+          if (m.deleted || (channel?.archived && channel.locked)) w.fd.messages.delete(id);
+        }
+      }
+      process.stderr.write(`${JSON.stringify(row)}
+`);
+    }
+    const avg = (list: Array<Record<string, number>>, k: string) => +(list.reduce((n, r) => n + r[k]!, 0) / Math.max(1, list.length)).toFixed(1);
+    const head = rows.slice(1, 6); // pass 1 is cold
+    const tail = rows.slice(-5);
+    const keys = ['seconds', 'rssMb', 'heapMb', 'loopP99', 'loopMax', 'handles', 'timers', 'panelSlots', 'openTables', 'dbKb', 'ackP50', 'ackP95'];
+    result.soak = { minutes, passes: rows.length, first: Object.fromEntries(keys.map((k) => [k, avg(head, k)])), last: Object.fromEntries(keys.map((k) => [k, avg(tail, k)])), rows };
+    console.log(`
+── soak: ${rows.length} passes in ${minutes} min ── (avg of passes 2-6 → last 5)`);
+    for (const k of keys) console.log(`${k.padEnd(12)} ${String(avg(head, k)).padStart(8)} → ${String(avg(tail, k)).padStart(8)}`);
+    console.log(`reconcile issues (max) ${Math.max(0, ...rows.map((r) => r.reconcile ?? 0))} · held escrows at end ${rows.at(-1)?.heldEscrows ?? 0} · problems ${w.fd.problems.length}`);
+  } else if (SCENARIO === 'solo') {
     const organizer = w.user('Organizer');
     const eventId = w.app.events.create({ guildId: w.guildId, userId: organizer.id, isAdmin: true }, {
       title: 'Bench night', game: 'poker', private: false, description: 'Benchmark event', startsAt: Date.now() + 26 * 3_600_000, minPlayers: 2, maxPlayers: 6,

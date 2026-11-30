@@ -81,6 +81,8 @@ it('enforces organizer access, seat limits, private invites, guild scope and rev
   expect(() => app.events.manageAction(role, event.id, event.revision, 'cancel')).toThrow(/Refresh/);
   expect(() => app.events.manageAction({ ...role, canOrganizeEvents: false }, event.id, edited.revision, 'cancel')).toThrow(/organizer/);
   expect(app.events.manageAction(admin, event.id, edited.revision, 'cancel').state).toBe('cancelled');
+  // A game that is switched off can't host events (Hold'em is on by default since v1.0).
+  app.settings.set(admin.guildId, 'poker.enabled', false);
   expect(() => app.events.create(admin, { ...input, game: 'poker' })).toThrow(/enabled/);
 });
 

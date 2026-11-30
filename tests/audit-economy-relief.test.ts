@@ -64,7 +64,8 @@ describe('eligibility', () => {
   it('follows the enabled games: poker-only uses the minimum buy-in; nothing enabled or a closed casino means closed', () => {
     const { app } = makeApp();
     noRewards(app);
-    for (const game of ['blackjack', 'roulette', 'slots', 'coinflip']) app.settings.set(G, `${game}.enabled`, false);
+    // Every game off (Hold'em is on by default since v1.0).
+    for (const game of ['blackjack', 'roulette', 'slots', 'coinflip', 'poker']) app.settings.set(G, `${game}.enabled`, false);
     setBalance(app, 'a', 99);
     expect(status(app, 'a')).toMatchObject({ eligible: false, reason: 'disabled' });
     app.settings.set(G, 'poker.enabled', true);

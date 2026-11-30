@@ -105,7 +105,8 @@ export const DEFAULT_SETTINGS: GuildSettings = {
   coinflip: { enabled: true, minBet: 10, maxBet: 1000, expirySeconds: 120 },
   roulette: { enabled: true, minBet: 10, maxBet: 500, bettingSeconds: 25, minimumReadySeconds: 8 },
   slots: { enabled: true, minBet: 5, maxBet: 250 },
-  poker: { enabled: false, minBuyIn: 100, maxBuyIn: 500, smallBlind: 5, bigBlind: 10, maxSeats: 6, turnSeconds: 40 },
+  // v1.0: every game is on by default (servers that switched one off keep their override).
+  poker: { enabled: true, minBuyIn: 100, maxBuyIn: 500, smallBlind: 5, bigBlind: 10, maxSeats: 6, turnSeconds: 40 },
 };
 
 export type SettingSpec =

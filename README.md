@@ -1,9 +1,11 @@
 # The Emerald Room — a multiplayer Discord casino
 
+**v1.0.0** · [Release notes](docs/RELEASE_NOTES_v1.0.0.md) · [Running it in production](docs/OPERATIONS.md)
+
 A premium, button-driven casino for **private** Discord communities. Friends sit at real multiplayer
-blackjack tables (each in its own thread), spin a shared roulette wheel, play a private slot machine
-and challenge each other to coinflip duels — all with **free, fictional chips** that can never be
-bought, sold or cashed out.
+blackjack and Texas Hold'em tables (each in its own thread), spin a shared roulette wheel, play a
+private slot machine, join scheduled casino events and challenge each other to coinflip duels — all
+with **free, fictional chips** that can never be bought, sold or cashed out.
 
 ![A five-player blackjack table mid-hand](docs/images/table-playing.png)
 
@@ -96,6 +98,8 @@ Further reading: [Discord setup guide](docs/DISCORD_SETUP.md) · [Architecture](
 ## Quick start
 
 Requirements: **Node.js 24+** (developed on Windows 11 with Node 24.13), a Discord application.
+For an always-on installation (automatic start and crash recovery, verified backups every 6 hours,
+updates and rollback), see [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ```powershell
 git clone https://github.com/Stoffe101/Discord-Casino-Bot.git

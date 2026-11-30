@@ -301,5 +301,12 @@ describe('UI payloads', () => {
     for (const c of commands) expect(c.contexts).toEqual([0]);
     const admin = commands.find((c) => c.name === 'casinoadmin')!;
     expect(admin.default_member_permissions).toBe(String(1n << 5n));
+    // Production leaves out the development data reset; everything else is identical.
+    const subcommands = (list: typeof commands) => (list.find((c) => c.name === 'casinoadmin') as { options: { name: string }[] }).options.map((o) => o.name);
+    expect(subcommands(commands)).toContain('reset-dev');
+    const production = commandDefinitions({ production: true });
+    expect(subcommands(production)).not.toContain('reset-dev');
+    expect(subcommands(production)).toEqual(subcommands(commands).filter((n) => n !== 'reset-dev'));
+    expect(production.map((c) => c.name)).toEqual(names);
   });
 });

@@ -28,7 +28,14 @@ async function main(): Promise<void> {
   const allowlist = allowlistFromEnv(process.env, env.clientId);
   if (allowlist) new OutboundGuard(allowlist, new Logger({ level: 'warn' })).install(rest);
   const args = new Set(process.argv.slice(2));
-  const body = commandDefinitions();
+  // Production (the channel guard): no development tools, and only ever to the guarded server.
+  const production = allowlist?.mode === 'production';
+  const body = commandDefinitions({ production: production || env.nodeEnv === 'production' });
+  if (production) {
+    await rest.put(Routes.applicationGuildCommands(env.clientId, allowlist.guildId), { body });
+    console.log(`Registered ${body.length} commands to the casino's server ${allowlist.guildId} (available immediately).`);
+    return;
+  }
 
   if (args.has('--clear-guild')) {
     if (!env.devGuildId) throw new Error('DISCORD_DEV_GUILD_ID is not set');

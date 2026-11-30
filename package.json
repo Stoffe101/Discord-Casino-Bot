@@ -1,6 +1,6 @@
 {
   "name": "emerald-room-casino",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "A premium, multiplayer, fictional-currency casino for private Discord communities.",
   "type": "module",
@@ -27,7 +27,9 @@
     "live-bench": "tsx src/scripts/live-bench.ts",
     "live-tables": "tsx src/scripts/live-tables.ts",
     "reconcile": "tsx src/scripts/reconcile.ts",
-    "check": "npm run typecheck && npm run lint && npm test && npm run build"
+    "check": "npm run typecheck && npm run lint && npm test && npm run build",
+    "check:discord": "tsx src/scripts/check-discord.ts",
+    "db-tool": "tsx src/scripts/db-tool.ts"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",

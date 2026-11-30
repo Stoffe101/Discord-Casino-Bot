@@ -142,9 +142,19 @@ database first).
 
 - Develop in the git worktree (`Discord-Casino-Bot-grand` or a new one); test with `npm test`,
   `npm run simulate`, the fake-Discord harness and benches. None of this needs Discord.
-- **Never run a development bot with the production token while production runs.** For live Discord
-  testing alongside production, create a second Discord application (its own token) and a test server
-  or channel, and use the `CASINO_TEST_*` settings with its own database.
+- **Never run a development bot with the production token while production runs.** The test runtime
+  in the grand worktree uses the same bot token as production; starting it would open a second
+  gateway connection. Stop production first (`Stop-Casino.ps1`), or use a second application:
+- **A second Discord application for development** (set up once, when needed): create a new
+  application at <https://discord.com/developers/applications>, add a bot, invite it to the personal
+  server only (the production permissions, including Manage Nicknames), and give the grand worktree
+  its own env file with that application's `DISCORD_TOKEN` and `DISCORD_CLIENT_ID`, the
+  `CASINO_TEST_*` IDs of the personal server and `DATABASE_PATH=./data/grand-test.db`. Register its
+  commands to the personal server (`DISCORD_DEV_GUILD_ID`). Production and development then run side
+  by side, each with its own token, database and server.
+- Production's database, logs, backups, config and releases live only under
+  `Discord-Casino-Bot-stable`; the scripts refuse any other database, and the bot's database lock
+  refuses a second process on it. Development never points at that folder.
 - Ship a change by committing, waiting for green CI, then `Update-Casino.ps1 -Commit <sha>`.
 - Rehearse migrations before shipping: `node dist/scripts/db-tool.js rehearse <copy of production db> <scratch>`.
 
@@ -206,89 +216,59 @@ their exact previous nickname (or none) comes back automatically.
   screen: anyone still listed keeps `Sosse` until the bot runs again. Either let those expire with
   the bot running, or reset their nickname by hand in Discord.
 
-## First production cutover (v1.0.0)
+## Production launch (v1.0.0)
 
-Prepared already: the installation folder and config, the frozen release `v1.0.0-8a201b9` (commit
-`8a201b9`, green CI on Windows and Ubuntu), the scheduled task (registered, **disabled**). The
-earlier candidate `v1.0.0-644f4dd` (without the Sosse nickname) was removed from `releases\`. The
-cutover itself waits for the owner's go-ahead. About 2 minutes of downtime. Commands run in the
-installation folder (`Discord-Casino-Bot-stable`) unless a step names another folder.
+Production runs in the friends' server; the owner's personal server stays the test server. They are
+two separate servers served by one bot application (one token), so only one of the production bot
+and the test runtime may be connected at a time (see "Development alongside production").
 
-**Database.** Production starts from the first release's database
-(`Discord-Casino-Bot\data\casino.db`, the original production record). The expansion's test
-database (`Discord-Casino-Bot-grand\data\grand-test.db`) is a test environment and is not copied.
+**Database.** The friends' server is new, so production starts with a fresh database
+(`data\casino.db`, created by the release's migrations): every player gets the starting chips once,
+when their casino account is created. The first release's database
+(`Discord-Casino-Bot\data\casino.db`) and the test database
+(`Discord-Casino-Bot-grand\data\grand-test.db`) belong to the personal server. They are not copied
+(no personal-server players, lobbies, tables, events or nickname records reach production) and stay
+in place for testing, with verified copies in `archive\pre-launch-<date>\`.
 
-1. **Release:** `Get-Content releases\v1.0.0-8a201b9\RELEASE.json` names commit `8a201b9`.
-2. **Built and verified:** the release was built by `Update-Casino.ps1 -BuildOnly` (typecheck and
-   build in a clean worktree, production dependencies only); its db-tool rehearsed, backed up and
-   restore-tested a copy of the first release's database.
-3. **Rehearse again** (read-only on the source):
-   `node releases\v1.0.0-8a201b9\dist\scripts\db-tool.js rehearse <db> scratch`
-   must print `"ok": true` (schema 1 → 8, every balance equal to its ledger).
-4. **The database** (`<db>` above and below): `..\Discord-Casino-Bot\data\casino.db` (1 server).
-5. **What carries over:** `node releases\v1.0.0-8a201b9\dist\scripts\db-tool.js inspect <db>`
-   shows the players and chips (and `"mismatched": 0`).
-6. **Nothing in play:** the first release's bot is not running; the test runtime must have no open
-   table mid-hand (`node data\deploy-check.mjs inspect` in the grand worktree).
-7. **Stop the test runtime** (it uses the same bot token; two gateways on one token are not allowed):
-   in the grand worktree, create `data\grand-test.db.stop` and wait until its process
-   (`data\grand-test-runtime.json`) has exited. Then retire its lobby, which production would
-   otherwise leave in #casino un-updated:
-   `node --env-file=..\Discord-Casino-Bot\.env data\retire-test-lobby.mjs --delete` (in the grand
-   worktree). It deletes only the message `grand-test.db` records as its lobby, and only if this bot
-   wrote it and the test runtime has stopped; without `--delete` it is a dry run. Production keeps
-   the first release's lobby message (it updates it) and sweeps that release's closed table panel.
-8. **Install, back up and start:**
-   `.\scripts\Update-Casino.ps1 -Release v1.0.0-8a201b9 -InitialDatabase <full path of db>`
-   copies the database by online backup (the original is only read), rehearses, takes a verified
-   pre-upgrade backup, switches to the release, starts it (migrations 2–8 run on the first start)
-   and health-checks it for 60 s. On this first install there is no earlier release to fall back
-   to: a failed health check exits 1 and leaves the bot running for inspection (`Status-Casino.ps1`,
-   the log); stop it with `Stop-Casino.ps1` if it is unhealthy.
-9. **Rollback artifacts:** the pre-upgrade backup in `backups\` and the untouched original database;
-   the test runtime and its frozen builds stay in the grand worktree.
-10. **Exactly one instance:** `.\scripts\Status-Casino.ps1` shows RUNNING with one verified PID; the bot's
-    database lock refuses any second one.
-11. **Server and channel:** the log line `Channel guard: outgoing Discord actions are limited to one
-    channel and its threads` names the configured server and #casino.
-12. **Ledger:** `node releases\v1.0.0-8a201b9\dist\scripts\db-tool.js inspect data\casino.db` shows
-    `"mismatched": 0`; `/casinoadmin health` in Discord.
-13. **Lobby:** the lobby message in #casino updates (or `/casinoadmin setup` in #casino).
-14. **Commands:**
-    `node --env-file=config\casino.env releases\v1.0.0-8a201b9\dist\scripts\register-commands.js`
-    (server only, no development tools), then `npm run check:discord` from the grand worktree with
-    the production settings shows `devToolsRegistered: false`.
-15. **Games:** Games in Discord shows Blackjack, Hold'em, Roulette, Slots, Coinflip and Events.
-16. **Autostart:** `.\scripts\Install-CasinoTask.ps1 -Enable`, then `.\scripts\Status-Casino.ps1`
-    shows the task Ready.
-17. **Logs:** `.\scripts\Status-Casino.ps1` shows 0 errors; `logs\casino-<today>.log` has the
-    startup lines.
-18. **Sosse nickname:** `config\casino.env` has `CASINO_NICKNAME_GUILD_ID` = `CASINO_GUILD_ID`;
-    `npm run check:discord` with the production settings shows `sosseNickname.authorized: true` and
-    `botHasManageNicknames: true`; `/casinoadmin panel` → Sosse nicknames shows ✅ for the
-    authorization, the switches and Manage Nicknames, and lists the roles the bot cannot rename.
+Steps (in the installation folder unless a step names another):
 
-**Owner's Discord changes before inviting friends** (nothing here is changed by the scripts, and the
-bot does not need to be invited again):
+1. **Release:** built from the `v1.0.0` tag:
+   `.\scripts\Update-Casino.ps1 -Repo <grand worktree> -Commit v1.0.0 -BuildOnly`. Its
+   `RELEASE.json` names the tagged commit.
+2. **Read-only checks** with the production IDs:
+   `node --env-file=config\casino.env releases\<release>\dist\scripts\check-discord.js` shows
+   `botPermissionsOk: true`, `botHasAdministrator: false`, members can view the channel and use
+   commands, and `sosseNickname.authorized` / `botHasManageNicknames: true`.
+3. **Config:** `config\casino.env`: `CASINO_GUILD_ID`, `CASINO_CHANNEL_ID` and
+   `CASINO_NICKNAME_GUILD_ID` name the friends' server and its casino channel.
+4. **Stop the test runtime** (same token): create `data\grand-test.db.stop` in the grand worktree,
+   after checking it has no open tables and no pending Sosse records (`relief_nicknames` empty). Its
+   lobby in the personal server stays; it updates again when the test runtime next runs.
+5. **Lobby channel:** before the first start, the fresh database is created with the release's own
+   code and the casino channel is recorded as the lobby channel (what `/casinoadmin setup` records).
+   The bot posts the one lobby at start-up and keeps updating that message.
+6. **Install and start:** `.\scripts\Update-Casino.ps1 -Release <release>` (no
+   `-InitialDatabase`): pre-upgrade backup, switch, start, 60-s health check.
+7. **Commands:**
+   `node --env-file=config\casino.env releases\<release>\dist\scripts\register-commands.js`
+   registers to the production server only, without the development tools (no global commands).
+8. **Verify:** `.\scripts\Status-Casino.ps1` (one PID, 0 errors); `db-tool.js inspect data\casino.db`
+   (`"mismatched": 0`); check-discord (`devToolsRegistered: false`); the lobby in the casino channel;
+   `/casinoadmin panel` → Sosse nicknames.
+9. **Autostart:** `.\scripts\Install-CasinoTask.ps1 -Enable`.
 
-1. #casino: give @everyone (or the friends' role) View Channel, Read Message History and Use
-   Application Commands.
-2. The bot's own role (the integration role named after the bot): give it, as server permissions,
-   Manage Nicknames plus the nine #casino permissions listed above (or grant those nine as a #casino
-   override instead).
-3. Drag the bot's own role **above every role your friends hold** (Server Settings → Roles). Today
-   its rights come from a high role with Administrator; once that is gone, its own role decides who
-   it can rename, and a role near the bottom of the list could rename nobody.
-4. Then remove the high role with Administrator from the bot.
-5. Run `npm run check:discord` with the production settings: `botHasAdministrator: false`,
-   `botPermissionsOk: true`, `sosseNickname.botHasManageNicknames: true`, and
-   `rolesAtOrAboveBot` lists only roles whose holders should not be renamed (Discord never lets a
-   bot rename the server owner in any case).
-6. Optionally limit the bot's commands to #casino (Server Settings → Integrations).
+**Starting through the scheduled task may flash a console.** When the task starts the casino (at
+logon, or `Start-Casino.ps1` / `Restart-Casino.ps1` / `Update-Casino.ps1` while the task is enabled),
+Windows can briefly show a PowerShell window, which may pull a fullscreen game out of focus. Restart
+or update when nobody at the PC is gaming.
 
-**Rollback of the cutover:** first open Sosse nicknames in `/casinoadmin panel`: anyone listed keeps
-the nickname `Sosse` while the bot is stopped (it is restored when the bot next runs), so wait for
-them to expire or reset those nicknames by hand. Then `.\scripts\Stop-Casino.ps1` (its stop flag
-keeps it stopped, also across reboots) and, if wanted, restart the test runtime from the grand
-worktree. The original database was never modified, so going back loses only what was played in
-production since the cutover.
+**Discord setup of the friends' server** (done by the owner; the scripts change nothing in Discord):
+members can view #casino, read its history and use application commands; the bot's own role has
+Manage Nicknames and the nine #casino permissions, sits directly below the server's top role, and has
+no Administrator. Members whose highest role is that top role, and the server owner, cannot be
+renamed: they get ordinary relief only (the consent screen says why).
+
+**Rollback:** first open Sosse nicknames in `/casinoadmin panel`: anyone listed keeps the nickname
+`Sosse` while the bot is stopped (it is restored when the bot next runs), so wait for them to
+expire or reset those nicknames by hand. Then `.\scripts\Stop-Casino.ps1` (its stop flag keeps it
+stopped, also across reboots). The personal server's databases were never touched.

@@ -23,6 +23,13 @@ Chips can't be bought, sold or cashed out and have no value outside the casino.
   Private events admit registered players only.
 - **Chip gifts** between friends (accounts at least a day old, daily limit), table discovery, "My
   table", private tables, casino activity and big-win highlights in the lobby.
+- **The Broke Boy Buy-in:** a player who is out of chips can claim the Emerald Relief Fund (50 chips,
+  once every 24 hours) normally, or **as Sosse**: after a consent screen that says exactly what
+  happens, their real nickname in this server becomes `Sosse` for one hour (everyone sees it: chat,
+  voice channels, the member list), and their exact previous nickname, or none, comes back by
+  itself. Their Discord username never changes. Nothing is announced and nobody is pinged; a
+  nickname they change themselves during the hour is left alone. Admins can switch it off and set
+  the duration (5 minutes to 24 hours); nicknames already changed are still restored.
 
 ## Economy and progression
 
@@ -34,9 +41,14 @@ Chips can't be bought, sold or cashed out and have no value outside the casino.
 ## For the server owner
 
 - `/casinoadmin`: settings, wallet adjustments (always audited), audit log, table management, health
-  check and a read-only "Unusual transfers" review.
+  check, a read-only "Unusual transfers" review, and Sosse nicknames (permission and role checks,
+  nicknames waiting to be restored, failed restorations with a retry button).
 - The bot acts only in the configured casino channel and its threads, keeps #casino to the lobby and
-  live items, never pings, and never deletes anyone else's messages.
+  live items, never pings, and never deletes anyone else's messages. Its one action outside #casino
+  is the Sosse nickname: the channel guard lets through only a single member's nickname, set to
+  `Sosse` for a player who just consented or back to that player's saved original.
+- Needed Discord permissions: the nine #casino permissions plus Manage Nicknames, with the bot's
+  role above its players' roles; not Administrator (see [OPERATIONS.md](OPERATIONS.md)).
 - Production hosting: automatic start at logon with crash recovery, verified backups every 6 hours,
   log retention, and scripts to start, stop, check, back up, update and roll back
   (see [OPERATIONS.md](OPERATIONS.md)).
@@ -45,7 +57,8 @@ Chips can't be bought, sold or cashed out and have no value outside the casino.
 
 Migrations run automatically on the first start and keep every balance, ledger row, match, event,
 preference, achievement and setting. Passive income already waiting is credited at the rate it was
-earned under (migration 7). Defaults change for servers that never set them: starting chips 1,000 →
+earned under (migration 7); migration 8 adds the Sosse nickname records. Defaults change for
+servers that never set them: starting chips 1,000 →
 500, passive income 50/h → 8/h (stored 48 h instead of 24 h), daily reward 250 → 100, streak bonus
 25 → 10, and Hold'em is on. Servers keep any value an administrator set.
 
@@ -65,14 +78,18 @@ earned under (migration 7). Defaults change for servers that never set them: sta
 
 ## Known limitations
 
-- **Sosse server nickname is off.** The relief fund's optional "Sosse" title (30 minutes, shown in
-  the casino profile) works; changing the player's real Discord nickname is disabled until the owner
-  approves it separately. While the channel guard is on, the bot cannot change nicknames at all
-  (Discord's nickname change is a server-wide action outside #casino), and Discord never lets a bot
-  rename the server owner.
+- **Sosse nickname limits are Discord's:** the bot can never rename the server owner, nor anyone
+  whose highest role is at or above the bot's; those players are told so before claiming and can
+  still claim normally. Discord has no "change only if unchanged" for nicknames, so a nickname
+  changed by hand in the fraction of a second between the bot's check and its restore would be
+  overwritten. While the bot is stopped, nobody's nickname is restored; it happens when it runs again.
 - Animated images take Discord's own client about 2–4 seconds to load the first time; the game
   itself has already moved on and the buttons work meanwhile.
 - If the PC's clock drifts several seconds from Discord's, the bot corrects for it, but keeping
   Windows Time running is recommended.
 - Multiplayer behaviour was verified with simulated players (up to 120 at 20 tables) and one real
   Discord account; play by several real people at once has not been observed yet.
+- The real nickname change was verified live on Discord against a third-party bot in the owner's
+  server (applied, seen in the member list, restored automatically, restored by a restarted bot);
+  the full consent-and-claim flow was verified with simulated players. No real person's nickname has
+  been changed yet.

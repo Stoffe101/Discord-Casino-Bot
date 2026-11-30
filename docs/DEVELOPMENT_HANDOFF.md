@@ -214,8 +214,9 @@ were already archived and locked by the bot. Reconciliation reported zero proble
 - Relief considers the lowest opening stake or buy-in across the enabled games. Held stakes,
   table stacks, active reward availability, cooldown and recent outgoing gifts still affect
   eligibility. Gifting is enabled by default while explicit guild overrides take precedence.
-  The optional casino-only Sosse title lasts 30 minutes. Actual server nicknames require a
-  separate, informed player opt-in after the relief chips are already available.
+  The Sosse option (the Broke Boy Buy-in) lasts the Sosse duration (60 minutes by default). In the
+  server named by CASINO_NICKNAME_GUILD_ID it also changes the player's real nickname, after a
+  consent screen, in the same claim (see "Sosse nickname lifecycle (v1.0.0)" below).
 - Highlights use recorded net winnings and the current privacy setting and cooldown. Hold’em
   all-in recognition requires the entire starting stack to remain committed after any refunds,
   a configurable stake floor and a qualifying profit. Pot-win highlights use the player's
@@ -559,3 +560,34 @@ its own criteria. It never acts on a wallet.
 - **Repeated gifts:** sender→recipient pairs with 3 or more gifts.
 - **Limits:** each list shows at most 10 rows, and every query is scoped to one guild.
 - **Code and tests:** `src/domain/economy/transfer-review.ts` and `tests/economy-transfer-review.test.ts`.
+
+## Sosse nickname lifecycle (v1.0.0)
+
+The relief fund's Sosse option changes the player's real server nickname to `Sosse` for the Sosse
+duration (`economy.sosseMinutes`, 60 by default) and restores the exact original afterwards. This
+replaces the earlier two-step design (relief first, a separate nickname button) and the earlier rule
+that guarded mode makes no member edits at all; the tests asserting those were rewritten to the
+new rules.
+
+- Code: `src/domain/sosse-nicknames.ts` (lifecycle), `src/discord/sosse-members.ts` (discord.js
+  adapter), `src/ui/screens/sosse.ts` (wallet block, consent, result, admin screen), router
+  `eco:sosse` / `eco:sossego` / `adm:sosse` / `adm:sosseretry`, migration 8.
+- Order inside one per-player queue: offer and eligibility checks and a fresh Discord read
+  (owner, role hierarchy, Manage Nicknames) → one SQLite transaction: `claimRelief` (the only
+  relief payment) and the `relief_nicknames` record ('pending', original, expiry, relief entry,
+  consent time) → the Discord PATCH → 'applied' / 'refused' / still 'pending' when the answer is
+  unknown (then a fresh read decides what the player is told).
+- Restoration: an expiry timer (`app.scheduler`, key `sosse:restore`) armed from the stored records,
+  plus the maintenance sweep and a pass at start-up; one pass at a time, 10 per pass; writes the
+  original only while Discord shows `Sosse`; backoff 1/5/15/60/180 min then 6 h; 'abandoned' after
+  7 days until an admin retries. Restoration never depends on the current approval or settings.
+- Guard: `OutboundGuard.authorizeNicknames` (wired in `bot.ts`) lets through only `PATCH
+  /guilds/{guarded}/members/{snowflake}` with exactly `{ nick }`, decided by
+  `SosseNicknames.authorizes` against the stored record: `Sosse` while the record is 'pending' and
+  unexpired (discord.js retries re-enter the guard), or the record's saved original. The bot itself,
+  `@me`, other members, other servers, extra fields, kicks, bans and roles stay refused
+  (`tests/outbound-guard-nicknames.test.ts`).
+- Config: `CASINO_NICKNAME_GUILD_ID` must equal the guarded server (startup config error otherwise);
+  `economy.reliefTitle` and `economy.reliefNickname` (now on by default) gate new claims.
+- Live verification (2026-11-30, release build 8a201b9): against a verified third-party bot in the
+  owner's server, with the production service, adapter and guard. See the PR description.

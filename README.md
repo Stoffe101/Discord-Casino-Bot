@@ -142,11 +142,12 @@ Full walkthrough with screenshots-in-words: **[docs/DISCORD_SETUP.md](docs/DISCO
 2. **No privileged intents are needed** — leave Presence, Server Members and Message Content off.
    The bot only uses the `Guilds` intent.
 3. Invite it with the `bot` and `applications.commands` scopes and these permissions
-   (integer `395137108992`): View Channel, Send Messages, Embed Links, Attach Files,
+   (integer `395271326720`): View Channel, Send Messages, Embed Links, Attach Files,
    Read Message History, Create Public Threads, Create Private Threads, Send Messages in Threads,
-   Manage Threads.
+   Manage Threads, and Manage Nicknames (only used for the relief fund's Sosse nickname; the bot's
+   role must sit above the roles of the players it may rename).
 
-   `https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=395137108992`
+   `https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot+applications.commands&permissions=395271326720`
 4. `npm run register-commands`. With `DISCORD_DEV_GUILD_ID` set, commands appear instantly in that
    server; without it they are registered globally (can take up to an hour).
 5. Start the bot and run `/casinoadmin setup` in your casino channel.
